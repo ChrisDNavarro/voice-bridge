@@ -1,0 +1,129 @@
+# Claude Voice Bridge — Architecture & Design
+
+Snapshot of the Claude doc "Claude Voice Bridge — Architecture & Design", Nov 28, 2026. If they disagree, the Claude doc is newer.
+
+## Overview
+
+Voice Bridge lets Chris talk to Claude through Bluetooth earbuds while walking or working out, and switch between a general chat and his Claude Code sessions by voice alone.
+
+It fills a gap in the official apps as of November 2026. The Claude app's voice mode works only in regular chats. Claude Code's Remote Control works from the phone, but only through text and taps.
+
+An Android app turns speech into text and sends it to a small server on the Windows PC. The server decides where the request goes (a chat or a specific coding session), gets Claude's answer, and sends text back for the phone to read aloud.
+
+## Requirements
+
+**Must have (v1)**
+
+1. Start talking without unlocking the phone or looking at the screen.
+2. Hear every reply in Bluetooth earbuds.
+3. Switch by voice between a general chat and any named Claude Code session.
+4. Resume a Claude Code session with its full context, not a fresh start.
+5. Ask "where am I?" and hear the active session's name.
+6. Approve or deny, by voice, any action Claude Code wants to take that changes files or runs commands.
+7. Keep the PC off the public internet.
+
+**Nice to have (later):** a wake word; spoken summaries of long answers with the full text saved on the phone; starting a new Claude Code session in a named project folder; a Wear OS watch button as a trigger.
+
+**Out of scope for v1:** iPhone support; running Claude Code anywhere but Chris's Windows PC; sharing the bridge with other people.
+
+## Architecture
+
+```
+JBL Tune Flex earbuds
+   │  Bluetooth
+Android phone (Pixel 9)
+   ├─ Trigger: default digital assistant (earbud gesture or assistant gesture)
+   └─ Voice app (Kotlin): speech to text, text to speech, foreground service
+   │  WebSocket over Tailscale
+Windows PC
+   ├─ Bridge server (TypeScript): Tailscale address only, tracks the active session
+   ├─ Command router: handles "Bridge, …" commands, forwards everything else
+   ├─ Chat adapter: general chat history, Agent SDK
+   └─ Code adapter: resumes Claude Code sessions by ID, spoken approvals
+   │
+Claude (Anthropic), billed to Chris's Pro plan Agent SDK credit
+```
+
+The phone only listens and speaks. The bridge on the PC decides where each sentence goes.
+
+## Components
+
+| Component | Runs on | Language | Job | Key tech |
+| --- | --- | --- | --- | --- |
+| Voice app | Android phone | Kotlin | Starts listening, turns speech into text, reads replies aloud | Android `SpeechRecognizer`, `TextToSpeech`, foreground service |
+| Trigger | Android phone | Kotlin | Starts a turn without unlocking the phone | Registers as the default digital assistant |
+| Bridge server | Windows PC | TypeScript (Node.js) | Receives text, sends text back, tracks the active session | WebSocket server, starts at boot |
+| Command router | Windows PC | TypeScript | Spots control phrases and sends everything else to the active session | Keyword grammar first; a small Claude call for fuzzy matching later |
+| Claude adapters | Windows PC | TypeScript | Code adapter resumes a session by ID; chat adapter keeps a plain chat history | Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) |
+
+How the Code adapter works:
+
+1. Every Claude Code session has an ID. `resume: <sessionId>` continues that exact conversation (proven in M0).
+2. The bridge keeps a registry mapping a spoken nickname ("byte battle", "cube website") to a session ID and project folder. The SDK's `listSessions()` can find sessions instead of copying IDs by hand.
+3. On "switch to byte battle", the router sets the active session. The next sentence goes to that session with its full history.
+4. The SDK's `canUseTool` callback pauses before Claude edits a file or runs a command. The bridge speaks the request and waits for "approve" or "deny".
+
+## Voice commands
+
+Control phrases start with "Bridge", so a command is never confused with a message for Claude.
+
+| You say | What happens | You hear |
+| --- | --- | --- |
+| "Bridge, switch to byte battle" | Active session becomes "byte battle" | "Now in byte battle." |
+| "Bridge, new chat" | Starts a fresh general chat | "New chat started." |
+| "Bridge, back to chat" | Returns to the last general chat | "Back in chat." |
+| "Bridge, where am I?" | Reports the active session | "You're in byte battle." |
+| "Bridge, list sessions" | Reads out the nicknames | "You have byte battle, cube website, and chat." |
+| "Approve" / "Deny" | Answers a pending permission request | "Approved." / "Denied." |
+| "Bridge, stop" | Cancels the current reply and any work in progress | A short tone |
+| "Bridge, repeat" | Reads the last reply again | The last reply |
+| Anything else | Sent to the active session | Claude's reply |
+
+- Replies start with a spoken summary of 2 sentences or fewer; the full text is saved in the app.
+- Approvals always state the action ("Claude wants to edit GameBoard.ts. Approve or deny?"). 30 seconds of silence counts as deny.
+
+## Networking and security
+
+- The phone reaches the PC through a private Tailscale network. No router port is opened.
+- The bridge listens only on the PC's Tailscale address.
+- The phone sends a long random token with every connection (Android encrypted storage on the phone, outside the repo on the PC).
+- Claude Code runs in manual permission mode; edits and commands need a spoken "approve".
+- Each registered session is locked to its own project folder.
+- Never on the voice path: pushes, deploys, anything touching work or employer code. The bridge denies `git push` and deploy commands outright.
+- Credentials: Chris's own Claude Code login. Since June 15, 2026, Agent SDK and `claude -p` usage on subscription plans draws from a separate monthly Agent SDK credit.
+
+## Decisions (Nov 25, 2026)
+
+| Topic | Decision |
+| --- | --- |
+| Languages | TypeScript for the bridge, Python for an optional PC speech service (Whisper) if phone recognition struggles, Kotlin for the phone app. No C#: there is no official Agent SDK for .NET. |
+| PC uptime | PC stays on except forced Windows Update restarts. The bridge starts on its own at boot; set Windows Update active hours to cover walks and workouts. |
+| Trigger | JBL Tune Flex touch gesture launches the Pixel 9's default assistant, which will be Voice Bridge. Pixel assistant gesture is the backup. |
+| Billing | General chat and Claude Code both run on Chris's Claude Pro plan via the Agent SDK credit. No separate API key. Watch whether the credit covers both. |
+| Work boundary | Work or employer code never goes through this tool, and Chris's personal Claude account has no tie to any employer. Personal and Cube13 projects only. |
+| Phone stack | Native Kotlin, standard Android SpeechRecognizer and TextToSpeech, WebSocket to the PC, sessions stored in one JSON file on the PC. |
+
+## Build plan
+
+1. **M0 — Prove the core (done).** A TypeScript script resumes a Claude Code session by ID and the second run remembers the first. See `spikes/m0/`.
+2. **M1 — Bridge, text only.** WebSocket server, one configured session, token auth, starts at boot. Done when a round trip works over Tailscale from a laptop.
+3. **M2 — Phone app, screen on.** Kotlin push-to-talk: speech to text, send to the bridge, read the reply aloud. Done when one spoken question gets a spoken answer.
+4. **M3 — Session switching.** Registry, "Bridge, …" commands, general chat path. Done when "switch to byte battle", a question, then "back to chat" all work.
+5. **M4 — Spoken approvals.** `canUseTool` reads edits and commands aloud and waits for approve or deny. Done when a denied edit leaves the file untouched.
+6. **M5 — Truly hands-free.** Default-assistant registration, earbud trigger, foreground service with the screen locked. Done when a full walk goes by without touching the phone.
+
+## Later phase: full phone assistant
+
+After M5 the app could replace Google's assistant for everyday tasks: calls, texts, alarms and timers, reading notifications, opening apps (each needs a one-time Android permission). Likely not possible: Google's always-on "Hey Google" hardware wake word and some Google-only system controls (about 70% confidence).
+
+Open choice before this phase: do phone actions run on the phone directly, or does Claude decide on the PC and send the action back?
+
+**Wake word option:** an on-device engine (Picovoice Porcupine, or open-source openWakeWord) for a custom phrase like "Hey Bridge". Costs: more battery than Google's dedicated chip, a permanent notification while listening, possible misfires in a loud gym. Test before committing.
+
+## Device independence
+
+The app must not be tied to the Pixel 9.
+
+- Use only standard Android APIs: assistant role, speech recognizer, text to speech, foreground services.
+- Keep earbud-specific behavior in settings, not code.
+- Expect per-brand setup, not per-brand code: some brands (Samsung especially) kill background apps, so the app should guide the user to turn off battery optimization.

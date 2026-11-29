@@ -1,0 +1,25 @@
+# Dependencies and builds
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets and machine config (real config lives in %APPDATA%\voice-bridge\)
+.env
+.env.*
+config.json
+*.token
+*.log
+logs/
+
+# Android (M2+)
+.gradle/
+build/
+local.properties
+*.keystore
+*.jks
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,11 @@
+{
+  "host": "127.0.0.1",
+  "port": 8765,
+  "token": "REPLACE_WITH_OUTPUT_OF_npm_run_gen-token",
+  "session": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "projectDir": "C:\path\to\a\personal\project"
+  },
+  "requestTimeoutMs": 300000,
+  "logText": false
+}
