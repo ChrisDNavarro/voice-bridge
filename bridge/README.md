@@ -74,9 +74,11 @@ Frames are JSON text, one message per frame, 64 KB max.
 
 | Direction | Message |
 | --- | --- |
-| client → server | `{ "type": "ask", "id": "<client id>", "text": "<message>" }` |
+| client → server | `{ "type": "ask", "id": "<client id>", "text": "<message>", "spoken": true }`. `spoken` is optional. |
 | server → client | `{ "type": "reply", "id": "<same id>", "text": "<reply>", "sessionId": "<id>", "durationMs": 1234 }` |
 | server → client | `{ "type": "error", "id": "<same id or null>", "message": "<what went wrong>" }` |
+
+`spoken: true` means the text was spoken and the reply will be read aloud. The bridge puts a short instruction in front of the message asking Claude for a brief, conversational answer with no markdown or code. It is a message prefix, not a system prompt, because a resumed session keeps the system prompt it started with. The phone app always sets it. The test client sets it with `--spoken`.
 
 Limits: `id` 1 to 128 characters, `text` 1 to 20,000 characters. Malformed frames (bad JSON, wrong type, missing fields, binary) get an `error`, and the connection stays open.
 

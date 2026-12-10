@@ -3,6 +3,7 @@
 // Usage:
 //   npm run client -- "What does this project do?"
 //   npm run client -- --host 100.x.y.z --port 8765 "Hello"
+//   npm run client -- --spoken "Hello"   (ask for a short, speakable answer)
 //
 // Token: taken from the VOICE_BRIDGE_TOKEN environment variable, otherwise from
 // the local bridge config (%APPDATA%\voice-bridge\config.json). It is never
@@ -36,7 +37,7 @@ function readLocalConfig(file: string): LocalDefaults {
 }
 
 function usage(): never {
-  console.error('Usage: npm run client -- [--host <ip>] [--port <n>] [--timeout <seconds>] "<message>"');
+  console.error('Usage: npm run client -- [--host <ip>] [--port <n>] [--timeout <seconds>] [--spoken] "<message>"');
   process.exit(2);
 }
 
@@ -46,6 +47,7 @@ const { values, positionals } = parseArgs({
     port: { type: "string" },
     timeout: { type: "string" },
     config: { type: "string" },
+    spoken: { type: "boolean" },
     help: { type: "boolean", short: "h" },
   },
   allowPositionals: true,
@@ -92,7 +94,7 @@ ws.on("unexpected-response", (_req, res) => {
 
 ws.on("open", () => {
   console.log(`Connected. Sending ask ${id}`);
-  ws.send(JSON.stringify({ type: "ask", id, text }));
+  ws.send(JSON.stringify({ type: "ask", id, text, ...(values.spoken ? { spoken: true } : {}) }));
 });
 
 ws.on("message", (data) => {

@@ -64,7 +64,7 @@ export function startServer(config: BridgeConfig, log: Logger): { close: () => P
         return;
       }
 
-      const { id, text } = parsed.message;
+      const { id, text, spoken } = parsed.message;
       if (lock.busy) {
         log.request({ id, durationMs: 0, ok: false, error: "busy", text });
         send(ws, errorFrame(id, "Busy: the session is still answering a previous message. Try again when it replies."));
@@ -78,6 +78,7 @@ export function startServer(config: BridgeConfig, log: Logger): { close: () => P
             sessionId: config.session.id,
             projectDir: config.session.projectDir,
             text,
+            spoken,
             timeoutMs: config.requestTimeoutMs,
           }),
         )

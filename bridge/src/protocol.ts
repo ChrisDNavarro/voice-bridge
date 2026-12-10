@@ -1,5 +1,5 @@
 // Wire protocol: JSON, one message per WebSocket frame.
-//   client -> server: { type: "ask", id, text }
+//   client -> server: { type: "ask", id, text, spoken? }
 //   server -> client: { type: "reply", id, text, sessionId, durationMs }
 //                     { type: "error", id | null, message }
 
@@ -10,6 +10,8 @@ export interface AskMessage {
   type: "ask";
   id: string;
   text: string;
+  /** True when the text was spoken; the reply will be read aloud. */
+  spoken: boolean;
 }
 
 export interface ReplyMessage {
@@ -70,7 +72,12 @@ export function parseClientMessage(data: string | Buffer, isBinary = false): Par
     return fail(rawId, `"text" is too long (max ${MAX_TEXT_LENGTH} characters).`);
   }
 
-  return { ok: true, message: { type: "ask", id: rawId, text } };
+  const spoken = obj["spoken"];
+  if (spoken !== undefined && typeof spoken !== "boolean") {
+    return fail(rawId, '"spoken" must be true or false.');
+  }
+
+  return { ok: true, message: { type: "ask", id: rawId, text, spoken: spoken ?? false } };
 }
 
 export function replyFrame(id: string, text: string, sessionId: string, durationMs: number): string {

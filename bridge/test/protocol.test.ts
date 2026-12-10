@@ -16,12 +16,25 @@ const ask = (fields: Record<string, unknown>) => JSON.stringify({ type: "ask", .
 describe("parseClientMessage", () => {
   it("accepts a valid ask", () => {
     const r = parseClientMessage(ask({ id: "abc", text: "hello" }));
-    assert.deepEqual(r, { ok: true, message: { type: "ask", id: "abc", text: "hello" } });
+    assert.deepEqual(r, { ok: true, message: { type: "ask", id: "abc", text: "hello", spoken: false } });
   });
 
   it("accepts a Buffer and ignores extra fields", () => {
     const r = parseClientMessage(Buffer.from(ask({ id: "1", text: "hi", extra: 5 })));
-    assert.deepEqual(r, { ok: true, message: { type: "ask", id: "1", text: "hi" } });
+    assert.deepEqual(r, { ok: true, message: { type: "ask", id: "1", text: "hi", spoken: false } });
+  });
+
+  it("reads the optional spoken flag", () => {
+    const r = parseClientMessage(ask({ id: "s", text: "hi", spoken: true }));
+    assert.deepEqual(r, { ok: true, message: { type: "ask", id: "s", text: "hi", spoken: true } });
+  });
+
+  it("rejects a non-boolean spoken flag and echoes the id", () => {
+    for (const spoken of ["yes", 1, null]) {
+      const e = errorOf(ask({ id: "s", text: "hi", spoken }));
+      assert.equal(e.id, "s");
+      assert.match(e.message, /"spoken"/);
+    }
   });
 
   it("rejects invalid JSON with a null id", () => {

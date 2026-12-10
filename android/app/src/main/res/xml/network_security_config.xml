@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The bridge speaks plain ws:// because Tailscale already encrypts traffic
+  between devices (WireGuard). Android's config can't express an IP range,
+  so cleartext is permitted here and the app itself refuses any host that
+  isn't a Tailscale address (TailscaleHost.kt) before connecting.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

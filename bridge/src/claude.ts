@@ -1,6 +1,7 @@
 // Sends one message to the configured Claude Code session via the Agent SDK.
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { buildPrompt } from "./spoken.js";
 
 /**
  * Defense in depth: plan mode is already read-only, but the bridge must never
@@ -40,6 +41,8 @@ export interface AskOptions {
   sessionId: string;
   projectDir: string;
   text: string;
+  /** Ask Claude for a short, speakable answer. */
+  spoken: boolean;
   timeoutMs: number;
 }
 
@@ -55,7 +58,7 @@ export async function askClaude(opts: AskOptions): Promise<AskResult> {
   try {
     let result: AskResult | undefined;
     for await (const msg of query({
-      prompt: opts.text,
+      prompt: buildPrompt(opts.text, opts.spoken),
       options: {
         cwd: opts.projectDir,
         resume: opts.sessionId,
