@@ -1,6 +1,6 @@
 # Claude Voice Bridge — Architecture & Design
 
-Snapshot of the Claude doc "Claude Voice Bridge — Architecture & Design", Nov 28, 2026. If they disagree, the Claude doc is newer.
+Snapshot of the Claude doc "Claude Voice Bridge — Architecture & Design", Nov 28, 2026. If they disagree, the Claude doc is newer. The "Session switching" and "Continuity" sections were added in the repo on Dec 10, 2026.
 
 ## Overview
 
@@ -82,6 +82,69 @@ Control phrases start with "Bridge", so a command is never confused with a messa
 - Replies start with a spoken summary of 2 sentences or fewer; the full text is saved in the app.
 - Approvals always state the action ("Claude wants to edit GameBoard.ts. Approve or deny?"). 30 seconds of silence counts as deny.
 
+## Session switching (M3 design, Dec 10, 2026)
+
+Sessions get their titles from the first message, so the titles are long and hard to say. Chris also often has several sessions open in one project. So spoken names are built from **project, then session**, and the user never has to name anything up front.
+
+### Names
+
+- **Project names come from folder names**, automatically: `byte-battle` becomes "byte battle". They are stable and need no setup.
+- **Session labels** are a few key words taken from the session's title (for example "physics" or "the save bug"). The label is only needed when a project has more than one recent session.
+- **Clean labels are optional.** Chris can give a session a clean label with `/rename physics` in the terminal or by voice ("Bridge, name this session physics", which uses the SDK's `renameSession()`). The name shows in the terminal's session list too.
+- **A spoken name is the project plus the label**, said in one go or in two steps: "byte battle physics".
+- **Rules for any name a person picks:**
+  - Use one to three everyday words.
+  - Make the first word sound different from every other name's first word.
+  - Use no numbers, abbreviations or symbols.
+  - Avoid the command words (chat, new, back, stop, repeat, list, where).
+- **Alternate spellings.** A small registry file next to the config (`%APPDATA%\voice-bridge\sessions.json`) can add spellings the recognizer tends to hear, such as "bite battle" for "byte battle". It can also pin sessions or hide them. It is optional, not a list that has to be kept up to date.
+
+### Finding sessions
+
+`listSessions()` with no folder returns sessions from every project. Each comes with its folder, title, git branch and last-active time. That list is the registry, and the bridge refreshes it when asked. Work or employer folders are excluded by a deny list in config, and never listed or spoken (hard rule 1).
+
+### Switching
+
+| You say | What happens |
+| --- | --- |
+| "Bridge, switch to byte battle" | Goes to the project's **most recently active** session and says which: "Now in byte battle, the physics session." |
+| (several are recent) | Asks instead of guessing: "Byte battle has three: physics, menus, and the save bug. Which one?" Answer with the label or its position ("the second one"). |
+| "Bridge, switch to byte battle physics" | Goes straight there. |
+| "Bridge, list sessions" | Reads the projects with recent activity, newest first, at most 5. |
+| "Bridge, where am I?" | Says the project and label. |
+
+- Matching ignores case and punctuation and allows small mishearings, but stops at a fixed distance. Below that distance it asks.
+- Each switch is confirmed out loud.
+
+### Open risk: a session that is also open at the PC
+
+If Chris is typing in a terminal session and the bridge resumes the same session by voice, two processes write to one conversation, and its history could interleave or split. Before M3 is built, test how the SDK behaves. Likely policy:
+
+- **Idle session** (no recent change at the PC): resume it normally.
+- **Session in use at the PC**: say so. Offer to branch it with `forkSession` ("I'll branch off it, and your terminal stays untouched"), or to read it without asking anything.
+
+## Continuity between PC and phone (Dec 10, 2026)
+
+The goal: anything Claude is doing on the PC can be reached from the phone, and anything done by voice shows up at the PC.
+
+### Already shared today
+
+- **Claude Code sessions have one home: the PC** (`~/.claude/projects`). A question asked by voice is written into the same session as the terminal. When Chris runs `claude --resume` at the PC he sees the voice turns. The next voice question also sees everything typed in the terminal.
+- **Claude app chats** (claude.ai, in the mobile and desktop apps) sync between devices through the account. They are separate from Claude Code, and the SDK can't read them.
+
+### What M3 adds
+
+1. **Reach any session from the phone.** The registry above covers every project, not just one session in config.
+2. **Catch up.** "Bridge, what happened here?" reads the session's latest messages (`getSessionMessages()`) and gives a short spoken recap. The app also shows the session's recent messages as text.
+3. **Name from either side.** A label set by voice shows in the terminal, and a `/rename` at the PC is heard on the phone.
+4. **Start by voice, finish at the desk.** "Bridge, new session in byte battle" starts a normal Claude Code session in that folder with a speakable title. At the PC it appears in `claude --resume` like any other session.
+5. **Respect live sessions.** Use the fork policy above, so the phone never corrupts a terminal session.
+
+### Later
+
+- **Know when work finishes.** Once Claude can act (M4), a long task that finishes while Chris is away sends a phone notification, using the M5 background service.
+- **General chat.** The bridge's "Bridge, back to chat" path keeps its own chat history on the PC. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
+
 ## Networking and security
 
 - The phone reaches the PC through a private Tailscale network. No router port is opened.
@@ -108,7 +171,7 @@ Control phrases start with "Bridge", so a command is never confused with a messa
 1. **M0 — Prove the core (done).** A TypeScript script resumes a Claude Code session by ID and the second run remembers the first. See `spikes/m0/`.
 2. **M1 — Bridge, text only.** WebSocket server, one configured session, token auth, starts at boot. Done when a round trip works over Tailscale from a laptop.
 3. **M2 — Phone app, screen on.** Kotlin push-to-talk: speech to text, send to the bridge, read the reply aloud. Done when one spoken question gets a spoken answer.
-4. **M3 — Session switching.** Registry, "Bridge, …" commands, general chat path. Done when "switch to byte battle", a question, then "back to chat" all work.
+4. **M3 — Session switching.** Registry built from every project, "Bridge, …" commands, catch-up, general chat path. See "Session switching" and "Continuity between PC and phone" above. Done when "switch to byte battle", a question, then "back to chat" all work, and switching to a session open at the PC doesn't corrupt it.
 5. **M4 — Spoken approvals.** `canUseTool` reads edits and commands aloud and waits for approve or deny. Done when a denied edit leaves the file untouched.
 6. **M5 — Truly hands-free.** Default-assistant registration, earbud trigger, foreground service with the screen locked. Done when a full walk goes by without touching the phone.
 
