@@ -31,6 +31,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_VOICE, null)
         set(v) = prefs.edit().putString(KEY_VOICE, v).apply()
 
+    /** The bridge's active target from the last reply, shown on the talk screen. */
+    var lastTarget: String?
+        get() = prefs.getString(KEY_TARGET, null)
+        set(v) = prefs.edit().putString(KEY_TARGET, v).apply()
+
     var speechRate: Float
         get() = prefs.getFloat(KEY_RATE, 1.0f)
         set(v) = prefs.edit().putFloat(KEY_RATE, v).apply()
@@ -53,6 +58,7 @@ class SettingsStore(context: Context) {
         const val KEY_TOKEN = "token_enc"
         const val KEY_VOICE = "voice"
         const val KEY_RATE = "speech_rate"
+        const val KEY_TARGET = "last_target"
     }
 }
 

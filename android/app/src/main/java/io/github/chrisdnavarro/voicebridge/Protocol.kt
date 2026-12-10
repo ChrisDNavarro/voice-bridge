@@ -5,7 +5,14 @@ import org.json.JSONObject
 
 /** Messages the bridge sends back. See bridge/README.md, "Protocol". */
 sealed interface ServerMessage {
-    data class Reply(val id: String, val text: String, val sessionId: String, val durationMs: Long) : ServerMessage
+    /** [target] is where the next question goes, e.g. "byte battle · physics" or "Chat" (M3; null from older bridges). */
+    data class Reply(
+        val id: String,
+        val text: String,
+        val sessionId: String,
+        val durationMs: Long,
+        val target: String? = null,
+    ) : ServerMessage
     data class Error(val id: String?, val message: String) : ServerMessage
     data class Unknown(val raw: String) : ServerMessage
 }
@@ -38,6 +45,7 @@ object Protocol {
                         text = obj.optString("text"),
                         sessionId = obj.optString("sessionId"),
                         durationMs = obj.optLong("durationMs"),
+                        target = obj.optJSONObject("target")?.optString("display")?.takeIf { it.isNotBlank() },
                     )
                 }
             }

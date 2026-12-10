@@ -17,7 +17,10 @@ export interface BridgeConfig {
   host: string;
   port: number;
   token: string;
-  session: SessionConfig;
+  /** Optional starting target. Without it the bridge starts in general chat. */
+  session?: SessionConfig;
+  /** Folders whose sessions are never listed, matched, spoken, or resumed. */
+  denyDirs: string[];
   /** Max time for one Claude call before it is aborted. */
   requestTimeoutMs: number;
   /** Include message text in the log. Off by default. */
@@ -73,6 +76,12 @@ export interface ParseOptions {
   logDir?: string;
 }
 
+/** Case-insensitive "dir is root or inside root" (Windows paths). */
+export function isUnderDir(dir: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root).toLowerCase(), path.resolve(dir).toLowerCase());
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
 function realDirExists(dir: string): boolean {
   try {
     return statSync(dir).isDirectory();
@@ -112,21 +121,34 @@ export function parseConfig(raw: unknown, opts: ParseOptions = {}): BridgeConfig
     throw new ConfigError('"token" is still the placeholder. Generate one with: npm run gen-token');
   }
 
-  if (!isObject(session)) {
-    throw new ConfigError('"session" is required: { "id": "<session ID>", "projectDir": "<folder>" }.');
+  let sessionConfig: SessionConfig | undefined;
+  if (session !== undefined) {
+    if (!isObject(session)) {
+      throw new ConfigError('"session" must be { "id": "<session ID>", "projectDir": "<folder>" }, or left out.');
+    }
+    if (typeof session["id"] !== "string" || !/^[A-Za-z0-9-]{8,}$/.test(session["id"])) {
+      throw new ConfigError('"session.id" must be a Claude Code session ID.');
+    }
+    const projectDir = session["projectDir"];
+    if (typeof projectDir !== "string" || projectDir.trim() === "") {
+      throw new ConfigError('"session.projectDir" is required.');
+    }
+    if (!path.isAbsolute(projectDir)) {
+      throw new ConfigError('"session.projectDir" must be an absolute path.');
+    }
+    if (!dirExists(projectDir)) {
+      throw new ConfigError(`"session.projectDir" does not exist or is not a folder: ${projectDir}`);
+    }
+    sessionConfig = { id: session["id"], projectDir: path.normalize(projectDir) };
   }
-  if (typeof session["id"] !== "string" || !/^[A-Za-z0-9-]{8,}$/.test(session["id"])) {
-    throw new ConfigError('"session.id" must be a Claude Code session ID.');
+
+  const denyRaw = raw["denyDirs"];
+  if (denyRaw !== undefined && (!Array.isArray(denyRaw) || !denyRaw.every((d) => typeof d === "string" && path.isAbsolute(d)))) {
+    throw new ConfigError('"denyDirs" must be a list of absolute folder paths.');
   }
-  const projectDir = session["projectDir"];
-  if (typeof projectDir !== "string" || projectDir.trim() === "") {
-    throw new ConfigError('"session.projectDir" is required.');
-  }
-  if (!path.isAbsolute(projectDir)) {
-    throw new ConfigError('"session.projectDir" must be an absolute path.');
-  }
-  if (!dirExists(projectDir)) {
-    throw new ConfigError(`"session.projectDir" does not exist or is not a folder: ${projectDir}`);
+  const denyDirs = ((denyRaw as string[] | undefined) ?? []).map((d) => path.normalize(d));
+  if (sessionConfig && denyDirs.some((d) => isUnderDir(sessionConfig!.projectDir, d))) {
+    throw new ConfigError('"session.projectDir" is inside a folder in "denyDirs".');
   }
 
   let timeout = DEFAULT_TIMEOUT_MS;
@@ -150,7 +172,8 @@ export function parseConfig(raw: unknown, opts: ParseOptions = {}): BridgeConfig
     host: host.trim(),
     port,
     token,
-    session: { id: session["id"], projectDir: path.normalize(projectDir) },
+    ...(sessionConfig ? { session: sessionConfig } : {}),
+    denyDirs,
     requestTimeoutMs: timeout,
     logText: logText ?? false,
     logDir: opts.logDir ?? (typeof logDir === "string" ? logDir : path.join(appDataDir(), "logs")),

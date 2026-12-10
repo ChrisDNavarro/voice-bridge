@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Voice Bridge M1: WebSocket bridge from a client to one Claude Code session",
+  "description": "Voice Bridge: WebSocket bridge from the phone to a general chat or any Claude Code session",
   "engines": {
     "node": ">=18.14.0"
   },

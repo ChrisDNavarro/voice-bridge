@@ -116,12 +116,26 @@ Sessions get their titles from the first message, so the titles are long and har
 - Matching ignores case and punctuation and allows small mishearings, but stops at a fixed distance. Below that distance it asks.
 - Each switch is confirmed out loud.
 
-### Open risk: a session that is also open at the PC
+### Live sessions: experiment and policy (Dec 10, 2026)
 
-If Chris is typing in a terminal session and the bridge resumes the same session by voice, two processes write to one conversation, and its history could interleave or split. Before M3 is built, test how the SDK behaves. Likely policy:
+**Question.** What happens when the bridge resumes a session that is also open in a terminal?
 
-- **Idle session** (no recent change at the PC): resume it normally.
-- **Session in use at the PC**: say so. Offer to branch it with `forkSession` ("I'll branch off it, and your terminal stays untouched"), or to read it without asking anything.
+**Experiment.** A throwaway session was kept open in one long-lived SDK process, standing in for a terminal. A second process (the bridge) resumed the same session ID between the first process's turns. Then both forks were checked.
+
+**Results.**
+- The resume worked. It kept the same session ID and file, and the JSONL stayed valid. Nothing crashed.
+- But the two processes don't see each other. The open process never saw the bridge's turns. Its next turn was written on top of its own last turn, so the bridge's turns (CHARLIE, ECHO) dropped out of the session's history. Only the terminal's turns (ALPHA, BRAVO, DELTA) were left.
+- `forkSession: true` on a query and the `forkSession()` function both left the original untouched: 12 messages before and after.
+- While a Claude Code process has a session open, `~/.claude/sessions/<pid>.json` names that session ID. The file is deleted when the process exits. This format is undocumented, so the bridge reads it defensively.
+- `persistSession: false` leaves no session file, so a summary made that way adds no visible session.
+
+**Policy (built in M3).**
+- **Idle session:** resume it normally.
+- **Open at the PC** (a live process holds it), or **changed at the PC in the last 2 minutes** and not by the bridge: never resume it. Say "… is open at your PC, so I won't add to it" and offer two choices:
+  - **"Branch it":** fork the session, title the fork "voice <label>", and continue there. A question that was held back goes to the fork.
+  - **"Catch me up":** a read-only spoken summary.
+- **Check before every turn,** not only on switch. If Chris sits down at the PC mid-walk, the next voice question is held, and the same two choices are offered.
+- Temp folders are left out of the registry, so test sessions never show up.
 
 ## Continuity between PC and phone (Dec 10, 2026)
 
@@ -129,21 +143,21 @@ The goal: anything Claude is doing on the PC can be reached from the phone, and 
 
 ### Already shared today
 
-- **Claude Code sessions have one home: the PC** (`~/.claude/projects`). A question asked by voice is written into the same session as the terminal. When Chris runs `claude --resume` at the PC he sees the voice turns. The next voice question also sees everything typed in the terminal.
+- **Claude Code sessions have one home: the PC** (`~/.claude/projects`). A question asked by voice is written into the same session as the terminal. When Chris runs `claude --resume` at the PC, he sees the voice turns. The next voice question also sees everything typed in the terminal. A session that is open in a terminal at that moment is the exception: see the live-session policy above.
 - **Claude app chats** (claude.ai, in the mobile and desktop apps) sync between devices through the account. They are separate from Claude Code, and the SDK can't read them.
 
 ### What M3 adds
 
 1. **Reach any session from the phone.** The registry above covers every project, not just one session in config.
-2. **Catch up.** "Bridge, what happened here?" reads the session's latest messages (`getSessionMessages()`) and gives a short spoken recap. The app also shows the session's recent messages as text.
+2. **Catch up.** "Bridge, what happened here?" reads the session's latest messages (`getSessionMessages()`) and gives a short spoken recap.
 3. **Name from either side.** A label set by voice shows in the terminal, and a `/rename` at the PC is heard on the phone.
 4. **Start by voice, finish at the desk.** "Bridge, new session in byte battle" starts a normal Claude Code session in that folder with a speakable title. At the PC it appears in `claude --resume` like any other session.
-5. **Respect live sessions.** Use the fork policy above, so the phone never corrupts a terminal session.
+5. **Respect live sessions.** Use the live-session policy above, so the phone never corrupts a terminal session.
 
 ### Later
 
 - **Know when work finishes.** Once Claude can act (M4), a long task that finishes while Chris is away sends a phone notification, using the M5 background service.
-- **General chat.** The bridge's "Bridge, back to chat" path keeps its own chat history on the PC. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
+- **General chat (built in M3).** The bridge's "Bridge, back to chat" path keeps its own chat history on the PC, under `%APPDATA%\voice-bridge\chat`. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
 
 ## Networking and security
 

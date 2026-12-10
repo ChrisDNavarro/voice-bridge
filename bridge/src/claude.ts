@@ -1,7 +1,6 @@
 // Sends one message to the configured Claude Code session via the Agent SDK.
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { buildPrompt } from "./spoken.js";
 
 /**
  * Defense in depth: plan mode is already read-only, but the bridge must never
@@ -37,32 +36,57 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
   return copy;
 }
 
-export interface AskOptions {
-  sessionId: string;
-  projectDir: string;
-  text: string;
-  /** Ask Claude for a short, speakable answer. */
-  spoken: boolean;
+export interface RunOptions {
+  /** The full prompt (any spoken-answer prefix already applied). */
+  prompt: string;
+  cwd: string;
+  /** Session to resume; omit to start a new session. */
+  resume?: string;
+  /** With resume: continue in a new branch (fork) instead of the session itself. */
+  fork?: boolean;
+  /** Built-in tools to offer. Omit for Claude Code's normal (plan-mode, read-only) set; [] for none. */
+  tools?: string[];
+  /** false: leave no session on disk (used for one-off summaries). Default true. */
+  persist?: boolean;
   timeoutMs: number;
+  /** Aborts the call ("Bridge, stop"). */
+  signal?: AbortSignal;
 }
 
-export interface AskResult {
+export interface RunResult {
   text: string;
   sessionId: string;
 }
 
-export async function askClaude(opts: AskOptions): Promise<AskResult> {
+export class StoppedError extends Error {
+  constructor() {
+    super("Stopped.");
+    this.name = "StoppedError";
+  }
+}
+
+export async function runClaude(opts: RunOptions): Promise<RunResult> {
   const abortController = new AbortController();
-  const timer = setTimeout(() => abortController.abort(), opts.timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    abortController.abort();
+  }, opts.timeoutMs);
+  const onStop = () => abortController.abort();
+  opts.signal?.addEventListener("abort", onStop, { once: true });
+  if (opts.signal?.aborted) abortController.abort();
 
   try {
-    let result: AskResult | undefined;
+    let result: RunResult | undefined;
     for await (const msg of query({
-      prompt: buildPrompt(opts.text, opts.spoken),
+      prompt: opts.prompt,
       options: {
-        cwd: opts.projectDir,
-        resume: opts.sessionId,
-        permissionMode: "plan", // read-only for M1; spoken approvals come in M4
+        cwd: opts.cwd,
+        ...(opts.resume ? { resume: opts.resume } : {}),
+        ...(opts.resume && opts.fork ? { forkSession: true } : {}),
+        ...(opts.tools ? { tools: opts.tools } : {}),
+        ...(opts.persist === false ? { persistSession: false } : {}),
+        permissionMode: "plan", // read-only until spoken approvals (M4)
         disallowedTools: [...BLOCKED_TOOLS],
         env: childEnv(),
         abortController,
@@ -80,10 +104,12 @@ export async function askClaude(opts: AskOptions): Promise<AskResult> {
     return result;
   } catch (err) {
     if (abortController.signal.aborted) {
-      throw new Error(`Claude did not answer within ${Math.round(opts.timeoutMs / 1000)}s.`);
+      if (timedOut) throw new Error(`Claude did not answer within ${Math.round(opts.timeoutMs / 1000)}s.`);
+      throw new StoppedError();
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onStop);
   }
 }

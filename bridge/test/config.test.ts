@@ -37,7 +37,7 @@ describe("parseConfig", () => {
     assert.equal(c.host, "127.0.0.1");
     assert.equal(c.port, 8765);
     assert.equal(c.token, TOKEN);
-    assert.equal(c.session.projectDir, path.normalize(DIR));
+    assert.equal(c.session?.projectDir, path.normalize(DIR));
     assert.equal(c.requestTimeoutMs, 300_000);
     assert.equal(c.logText, false);
     assert.equal(c.logDir, "logs");
@@ -69,7 +69,18 @@ describe("parseConfig", () => {
   it("rejects the placeholder token", () =>
     rejects(good({ token: "REPLACE_WITH_OUTPUT_OF_npm_run_gen-token" }), /placeholder/));
 
-  it("requires session", () => rejects(good({ session: undefined }), /"session" is required/));
+  it("allows leaving out session (starts in chat)", () => {
+    const c = parseConfig(good({ session: undefined }), { dirExists: exists, logDir: "x" });
+    assert.equal(c.session, undefined);
+    assert.deepEqual(c.denyDirs, []);
+  });
+  it("accepts denyDirs", () => {
+    const c = parseConfig(good({ session: undefined, denyDirs: ["C:\\Work", "D:\\Clients\\"] }), { dirExists: exists, logDir: "x" });
+    assert.deepEqual(c.denyDirs, [path.normalize("C:\\Work"), path.normalize("D:\\Clients\\")]);
+  });
+  it("rejects relative denyDirs", () => rejects(good({ denyDirs: ["work"] }), /denyDirs/));
+  it("rejects a non-list denyDirs", () => rejects(good({ denyDirs: "C:\\Work" }), /denyDirs/));
+  it("rejects a session inside denyDirs", () => rejects(good({ denyDirs: [path.dirname(DIR)] }), /denyDirs/));
   it("rejects a bad session id", () => rejects(good({ session: { id: "x y", projectDir: DIR } }), /session\.id/));
   it("requires projectDir", () => rejects(good({ session: { id: "abcdef12-3456" } }), /projectDir" is required/));
   it("rejects a relative projectDir", () =>
@@ -101,7 +112,7 @@ describe("loadConfig", () => {
     const file = path.join(dir, "bom.json");
     writeFileSync(file, "\uFEFF" + JSON.stringify(good({ session: { id: "abcdef12-3456", projectDir: dir } })));
     const c = loadConfig(file);
-    assert.equal(c.session.projectDir, path.normalize(dir));
+    assert.equal(c.session?.projectDir, path.normalize(dir));
   });
 
   it("reports a missing file", () => {

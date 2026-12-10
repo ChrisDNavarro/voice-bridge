@@ -6,6 +6,7 @@
     "id": "00000000-0000-0000-0000-000000000000",
     "projectDir": "C:\path\to\a\personal\project"
   },
+  "denyDirs": [],
   "requestTimeoutMs": 300000,
   "logText": false
 }

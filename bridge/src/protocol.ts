@@ -1,7 +1,9 @@
 // Wire protocol: JSON, one message per WebSocket frame.
 //   client -> server: { type: "ask", id, text, spoken? }
-//   server -> client: { type: "reply", id, text, sessionId, durationMs }
+//   server -> client: { type: "reply", id, text, sessionId, durationMs, target? }
 //                     { type: "error", id | null, message }
+
+import type { TargetView } from "./router.js";
 
 export const MAX_ID_LENGTH = 128;
 export const MAX_TEXT_LENGTH = 20_000;
@@ -18,8 +20,11 @@ export interface ReplyMessage {
   type: "reply";
   id: string;
   text: string;
+  /** The session that answered; "" for bridge commands. */
   sessionId: string;
   durationMs: number;
+  /** Where the next question goes (M3). Older clients ignore it. */
+  target?: TargetView;
 }
 
 export interface ErrorMessage {
@@ -80,8 +85,8 @@ export function parseClientMessage(data: string | Buffer, isBinary = false): Par
   return { ok: true, message: { type: "ask", id: rawId, text, spoken: spoken ?? false } };
 }
 
-export function replyFrame(id: string, text: string, sessionId: string, durationMs: number): string {
-  const msg: ReplyMessage = { type: "reply", id, text, sessionId, durationMs };
+export function replyFrame(id: string, text: string, sessionId: string, durationMs: number, target?: TargetView): string {
+  const msg: ReplyMessage = { type: "reply", id, text, sessionId, durationMs, ...(target ? { target } : {}) };
   return JSON.stringify(msg);
 }
 

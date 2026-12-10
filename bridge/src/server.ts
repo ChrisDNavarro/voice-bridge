@@ -1,4 +1,5 @@
-// Voice Bridge M1: WebSocket server that forwards text to one Claude Code session.
+// Voice Bridge: WebSocket server that routes each message to the general chat
+// or one of Chris's Claude Code sessions (see router.ts).
 //
 // Auth: the client sends `Authorization: Bearer <token>` in the WebSocket
 // handshake. Wrong or missing token -> HTTP 401 and the socket is closed
@@ -9,11 +10,18 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { isAuthorized } from "./auth.js";
 import { SessionLock } from "./busy.js";
-import { askClaude } from "./claude.js";
+import { runClaude, StoppedError } from "./claude.js";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseCommand } from "./commands.js";
 import { appDataDir, ConfigError, loadConfig, type BridgeConfig } from "./config.js";
+import { LiveSessions } from "./live.js";
 import { Logger } from "./log.js";
 import { errorFrame, parseClientMessage, replyFrame } from "./protocol.js";
+import { loadOverrides, SessionRegistry } from "./registry.js";
+import { initialState, Router } from "./router.js";
+import * as sdk from "./sdk.js";
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 30_000;
@@ -27,7 +35,47 @@ function send(ws: WebSocket, frame: string): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(frame);
 }
 
-export function startServer(config: BridgeConfig, log: Logger): { close: () => Promise<void> } {
+/** The router with real dependencies: the Agent SDK and files under %APPDATA%\voice-bridge. */
+export function createRouter(config: BridgeConfig, log: Logger): Router {
+  const home = appDataDir();
+  const chatDir = path.join(home, "chat");
+  mkdirSync(chatDir, { recursive: true });
+  const stateFile = path.join(home, "state.json");
+  const overridesFile = path.join(home, "sessions.json");
+
+  const registry = new SessionRegistry(sdk.listAllSessions, () => ({
+    denyDirs: config.denyDirs,
+    // Scratch folders and the bridge's own chat aren't projects.
+    ignoreDirs: [tmpdir(), home],
+    overrides: loadOverrides(overridesFile),
+  }));
+
+  return new Router(
+    {
+      registry,
+      live: new LiveSessions(),
+      lastModified: sdk.sessionLastModified,
+      run: runClaude,
+      readMessages: sdk.readTranscript,
+      rename: sdk.rename,
+      fork: sdk.fork,
+      saveState: (state) => {
+        try {
+          sdk.saveState(stateFile, state);
+        } catch (err) {
+          log.event(`could not save state: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+      denyDirs: config.denyDirs,
+      chatDir,
+      timeoutMs: config.requestTimeoutMs,
+      now: Date.now,
+    },
+    initialState(sdk.loadState(stateFile), config.session),
+  );
+}
+
+export function startServer(config: BridgeConfig, log: Logger, router: Router = createRouter(config, log)): { close: () => Promise<void> } {
   const lock = new SessionLock();
   const alive = new WeakMap<WebSocket, boolean>();
 
@@ -66,38 +114,39 @@ export function startServer(config: BridgeConfig, log: Logger): { close: () => P
 
       const { id, text, spoken } = parsed.message;
       if (lock.busy) {
+        // "Bridge, stop" is the one thing that works while a call is running.
+        if (parseCommand(text)?.kind === "stop") {
+          const stopped = router.stop();
+          log.request({ id, durationMs: 0, ok: true, text });
+          send(ws, replyFrame(id, stopped ? "Stopping." : "Nothing to stop.", "", 0, router.current));
+          return;
+        }
         log.request({ id, durationMs: 0, ok: false, error: "busy", text });
-        send(ws, errorFrame(id, "Busy: the session is still answering a previous message. Try again when it replies."));
+        send(ws, errorFrame(id, "Busy: still answering the previous message. Say Bridge, stop to cancel it."));
         return;
       }
 
       const started = Date.now();
       void lock
-        .tryRun(() =>
-          askClaude({
-            sessionId: config.session.id,
-            projectDir: config.session.projectDir,
-            text,
-            spoken,
-            timeoutMs: config.requestTimeoutMs,
-          }),
-        )
+        .tryRun(() => router.handle(text, spoken))
         .then((outcome) => {
           const durationMs = Date.now() - started;
           if (!outcome.started) {
             log.request({ id, durationMs, ok: false, error: "busy", text });
-            send(ws, errorFrame(id, "Busy: the session is still answering a previous message."));
+            send(ws, errorFrame(id, "Busy: still answering the previous message."));
             return;
           }
-          const { text: reply, sessionId } = outcome.value;
-          if (sessionId !== config.session.id) {
-            log.event(`note: Claude reported session ${sessionId}, config has ${config.session.id}`);
-          }
+          const r = outcome.value;
           log.request({ id, durationMs, ok: true, text });
-          send(ws, replyFrame(id, reply, sessionId, durationMs));
+          send(ws, replyFrame(id, r.text, r.sessionId, durationMs, r.target));
         })
         .catch((err: unknown) => {
           const durationMs = Date.now() - started;
+          if (err instanceof StoppedError) {
+            log.request({ id, durationMs, ok: false, error: "stopped", text });
+            send(ws, replyFrame(id, "Stopped.", "", durationMs, router.current));
+            return;
+          }
           const message = err instanceof Error ? err.message : String(err);
           log.request({ id, durationMs, ok: false, error: message, text });
           send(ws, errorFrame(id, `Claude request failed: ${message}`));
@@ -132,7 +181,7 @@ export function startServer(config: BridgeConfig, log: Logger): { close: () => P
     process.exit(1);
   });
   http.on("listening", () => {
-    log.event(`listening on ws://${config.host}:${config.port} session=${config.session.id}`);
+    log.event(`listening on ws://${config.host}:${config.port} target=${router.current.display} denyDirs=${config.denyDirs.length}`);
   });
   listen();
 

@@ -14,7 +14,7 @@ import kotlin.coroutines.resume
 
 /** Outcome of one question. */
 sealed interface AskResult {
-    data class Answer(val text: String, val sessionId: String, val durationMs: Long) : AskResult
+    data class Answer(val text: String, val sessionId: String, val durationMs: Long, val target: String? = null) : AskResult
     data class Failed(val kind: FailureKind, val detail: String) : AskResult
 }
 
@@ -61,7 +61,7 @@ class BridgeClient(
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         when (val msg = Protocol.parse(text)) {
                             is ServerMessage.Reply -> if (msg.id == id) {
-                                finish(AskResult.Answer(msg.text, msg.sessionId, msg.durationMs), webSocket)
+                                finish(AskResult.Answer(msg.text, msg.sessionId, msg.durationMs, msg.target), webSocket)
                             }
                             is ServerMessage.Error -> if (msg.id == id || msg.id == null) {
                                 val kind = if (msg.message.startsWith("Busy")) FailureKind.BUSY else FailureKind.BRIDGE_ERROR

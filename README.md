@@ -29,7 +29,7 @@ Earbuds ──Bluetooth──> Android app (speech to text, text to speech)
 | M0 | Spike: resume a Claude Code session by ID from TypeScript | Done |
 | M1 | Bridge server, text only, one session, starts at boot | Done |
 | M2 | Android app, push-to-talk, replies read aloud | Done |
-| M3 | Session switching and general chat | Next |
+| M3 | Session switching and general chat | Built; voice checks pending |
 | M4 | Spoken approvals | Not started |
 | M5 | Hands-free trigger, screen locked | Not started |
 

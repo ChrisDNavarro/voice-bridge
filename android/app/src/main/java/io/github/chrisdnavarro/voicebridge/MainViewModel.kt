@@ -23,6 +23,8 @@ data class UiState(
     val partial: String = "",
     val turns: List<Turn> = emptyList(),
     val notice: String? = null,
+    /** Where the next question goes ("byte battle · physics" or "Chat"); null until the bridge says. */
+    val target: String? = null,
 )
 
 /** What the user hears for each failure; the detail is shown on screen. */
@@ -46,7 +48,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings = SettingsStore(app)
     private val client = BridgeClient()
 
-    var state by mutableStateOf(UiState())
+    var state by mutableStateOf(UiState(target = settings.lastTarget))
         private set
     var voices by mutableStateOf<List<VoiceOption>>(emptyList())
         private set
@@ -131,7 +133,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when (result) {
                 is AskResult.Answer -> {
                     update(turn.id) { it.copy(answer = result.text) }
-                    state = state.copy(phase = Phase.SPEAKING)
+                    result.target?.let { settings.lastTarget = it }
+                    state = state.copy(phase = Phase.SPEAKING, target = result.target ?: state.target)
                     speaker.speak(result.text)
                 }
                 is AskResult.Failed -> {

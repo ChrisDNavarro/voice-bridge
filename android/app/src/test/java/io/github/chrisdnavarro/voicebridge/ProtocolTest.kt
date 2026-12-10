@@ -28,6 +28,16 @@ class ProtocolTest {
     }
 
     @Test
+    fun parsesReplyTarget() {
+        val m = Protocol.parse(
+            """{"type":"reply","id":"a","text":"ok","sessionId":"","durationMs":5,"target":{"kind":"session","display":"byte battle · physics"}}""",
+        )
+        assertEquals(ServerMessage.Reply("a", "ok", "", 5, "byte battle · physics"), m)
+        val blank = Protocol.parse("""{"type":"reply","id":"a","text":"ok","target":{"kind":"chat"}}""")
+        assertEquals(null, (blank as ServerMessage.Reply).target)
+    }
+
+    @Test
     fun parsesErrorWithAndWithoutId() {
         assertEquals(ServerMessage.Error("a", "Busy: wait"), Protocol.parse("""{"type":"error","id":"a","message":"Busy: wait"}"""))
         assertEquals(ServerMessage.Error(null, "bad"), Protocol.parse("""{"type":"error","id":null,"message":"bad"}"""))
