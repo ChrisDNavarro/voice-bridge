@@ -35,7 +35,7 @@ voice-bridge/
   docs/DESIGN.md     architecture and decisions (source of truth)
   spikes/m0/         Milestone 0 spike, done (proved resume-by-session-ID works)
   bridge/            Milestone 1: the PC bridge server (done)
-  android/           Milestone 2: the phone app
+  android/           Milestone 2: the phone app (done)
 ```
 
 ## Done: M1 — Bridge with text only
@@ -50,46 +50,74 @@ voice-bridge/
 - **Busy:** one request at a time. A second `ask` gets a "Busy" `error` and is not queued.
 - **Config:** `%APPDATA%\voice-bridge\config.json`. Logs go to `%APPDATA%\voice-bridge\logs\bridge.log`.
 
-## Current milestone: M2 — Phone app, screen on
+## Done: M2 — Phone app, screen on
 
-**Goal:** Chris taps a button on the Pixel, asks a question out loud, and hears Claude's answer in his earbuds. The app must be open with the screen on. No session switching, approvals, or locked-screen use yet.
+`android/` is a Kotlin + Compose app.
+- Tap the ensō to talk (`SpeechRecognizer`). The reply is read aloud with `TextToSpeech` as assistant audio, so it plays in the earbuds. Tapping during speech stops it.
+- Settings hold the host (Tailscale addresses only), the port, and the token, which is encrypted with an Android Keystore key. They also have a connection test and the TTS voice and speed.
+- The app opens one WebSocket per question and sends `ask` with `spoken: true`. The bridge then puts a "brief, speakable answer" prefix on the message (`bridge/src/spoken.ts`).
+- Build with the Unity-bundled JDK 17 and Android SDK, **read-only**: `C:\Program Files\Unity\Hub\Editor\6000.0.40f1\Editor\Data\PlaybackEngines\AndroidPlayer`. compileSdk/targetSdk are 35 and build-tools is 34.0.0. Never run `sdkmanager` against it. `local.properties` stays out of git.
+- Install with that SDK's `platform-tools\adb.exe install -r`.
+
+## Current milestone: M3 — Session switching and general chat
+
+**Goal:** by voice, Chris can switch between any of his Claude Code sessions (across every personal project) and a general chat, find out where he is, and catch up on what happened at the PC, without corrupting a session that is open in a terminal. The design is in `docs/DESIGN.md`, sections "Session switching (M3 design)" and "Continuity between PC and phone".
 
 ### Must do
 
-1. **App** in `android/`: Kotlin, Jetpack Compose, one activity, minSdk 26, only standard Android APIs (no Pixel-only APIs).
-2. **Settings:** bridge host, port, and token.
-   - Store the token encrypted with an Android Keystore key, never in plain text.
-   - Accept only Tailscale hosts: IPv4 in `100.64.0.0/10`, or a `*.ts.net` name.
-   - Provide a "Test connection" check that reports connected, token rejected, or unreachable.
-3. **Talk:** tap to start listening with Android `SpeechRecognizer`, and tap again to stop. Show the words live as they are recognized.
-4. **Ask:** open a WebSocket per question (OkHttp) with the token header, then send an `ask` with `spoken: true` and wait for the matching `reply` or `error`.
-5. **Speak:** read the reply aloud with Android `TextToSpeech` (assistant audio, so it plays in Bluetooth earbuds).
-   - Clean the text first: no markdown symbols, and replace code blocks with "I put some code on screen." Keep the full text on screen.
-   - Split long text to fit the TTS length limit.
-   - Speak errors too: busy, token rejected, unreachable, timed out.
-6. **Interrupt:** tapping the button while a reply is being spoken stops the speech.
-7. **Voice settings:** pick the TTS voice and speech rate.
-8. **Bridge change:** when an `ask` has `spoken: true`, prefix the text sent to Claude with a short instruction to answer briefly and conversationally, with no markdown or code. Use a message prefix, not a system prompt, because resumed sessions reuse their recorded system prompt. Add tests.
-9. **Network:** plain `ws://` is allowed because Tailscale encrypts the traffic. The app refuses to connect to non-Tailscale hosts.
-10. **Tests:** JVM unit tests for the protocol, Tailscale host check, and speech cleanup and chunking.
-11. **Build:** use the JDK 17 and Android SDK bundled with Unity (`C:\Program Files\Unity\Hub\Editor\6000.0.40f1\Editor\Data\PlaybackEngines\AndroidPlayer`) **read-only**.
-    - Pin compileSdk/targetSdk 35 and build-tools 34.0.0.
-    - Never run `sdkmanager` against Unity's SDK.
-    - `local.properties` (machine paths) stays out of git.
+1. **Registry**
+   - Build the session list from `listSessions()` with no `dir`, so it covers every project. Refresh it on demand and cache it briefly.
+   - **Project name** comes from the folder name: `byte-battle` → "byte battle".
+   - **Session label** is a few key words from the session's `customTitle`, else its summary, else its first prompt.
+   - Optional `%APPDATA%\voice-bridge\sessions.json` adds aliases (other spellings), pins, and hidden sessions.
+2. **Deny list (hard rule 1)**
+   - `denyDirs` in config lists folders to exclude.
+   - Sessions under them are never listed, matched, spoken, or resumed.
+   - Test it.
+3. **Active target**
+   - The bridge tracks the current target: the general chat, or one session (project plus label).
+   - It survives reconnects. Each new question goes to the active target.
+4. **Command router**
+   - A message whose first word is "Bridge" is a command. Be lenient: the recognizer may add punctuation or change capitals. Everything else goes to the active target.
+   - Commands: switch to `<name>`, list sessions, where am I, name this session `<label>` (`renameSession()`), what happened here, new session in `<project>`, new chat, back to chat, repeat, stop.
+   - Each command answers with a short spoken confirmation. "Stop" aborts the running Claude call.
+5. **Matching**
+   - Normalize case and punctuation, then do bounded fuzzy matching on project, label, and aliases.
+   - "Switch to `<project>`" goes to the project's most recently active session and says which one.
+   - When several sessions are recent, or a match is unsure, ask: "physics, menus, or the save bug?" Then accept the next answer as a choice, by label or by position ("the second one").
+   - Never guess below the threshold.
+6. **Live-session policy**
+   - Follow the result of the M3 experiment (resumed vs. live terminal session). Record the experiment and its result in `docs/DESIGN.md`.
+   - The phone must never corrupt a terminal session.
+7. **Catch-up:** "What happened here?" gives a short spoken recap of the active session's latest messages, read with `getSessionMessages()`. Summarizing must not create a visible extra session or write into the user's session.
+8. **New session:** "New session in `<project>`" starts a normal Claude Code session in that folder with a speakable title. It must show in `claude --resume` at the PC.
+9. **General chat**
+   - A separate chat path through the Agent SDK. Its history and working folder live under `%APPDATA%\voice-bridge\chat`, not in a project.
+   - It is read-only, with no tools that touch the user's files.
+   - "New chat" starts fresh. "Back to chat" resumes the last chat.
+10. **Protocol**
+    - Stay backward compatible.
+    - Replies also carry the active target, so the app can show it.
+    - Command answers come back as normal `reply` frames.
+    - Document the changes in `bridge/README.md`.
+11. **App:** show the active target ("byte battle · physics" or "Chat") on the talk screen. No other app features.
+12. **Permissions are unchanged:** everything stays in `permissionMode: "plan"`, and push and deploy stay blocked. Spoken approvals are M4.
+13. **Tests** cover name normalization, matching and ambiguity, ordinal answers, the command parser, the deny list, and the registry built from fake `listSessions()` data.
 
 ### Done when
 
-1. One spoken question on the Pixel gets a spoken answer in the earbuds, from the configured session over Tailscale. This also completes M1's full cross-device round trip.
-2. A wrong token in settings is reported, both spoken and on screen.
-3. Tapping during speech stops it.
-4. `gradlew test` passes, and the bridge tests pass.
+1. "Bridge, switch to `<project>`", then a question, then "Bridge, back to chat", then a question all work by voice from the phone. Each switch is confirmed aloud.
+2. A project with several recent sessions gets asked about, and answering with a label or a position works.
+3. "Bridge, where am I?", "list sessions", and "what happened here?" give correct, short spoken answers.
+4. Switching to a session that is open in a terminal follows the live-session policy, and the terminal session's history stays intact.
+5. Deny-listed folders never show up in any answer.
+6. Bridge tests and `gradlew test` pass.
 
-Stop when these pass. Summarize what you built and what Chris needs to do by hand (for example, enabling USB debugging). Don't start M3.
+Stop when these pass. Summarize what you built and what Chris needs to do by hand. Don't start M4.
 
 ## Later milestones (don't build yet)
 
-- **M3:** session registry, "Bridge, …" voice commands, general chat path.
 - **M4:** spoken approvals through the SDK's `canUseTool` callback.
-- **M5:** default-assistant trigger (JBL Tune Flex gesture on the Pixel 9), works with the screen locked, earbud microphone.
+- **M5:** default-assistant trigger (JBL Tune Flex gesture on the Pixel 9), works with the screen locked, earbud microphone, notifications when long work finishes.
 
 See `docs/DESIGN.md` for the full plan.
