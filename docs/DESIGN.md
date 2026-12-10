@@ -186,7 +186,7 @@ The goal: anything Claude is doing on the PC can be reached from the phone, and 
 2. **M1 — Bridge, text only.** WebSocket server, one configured session, token auth, starts at boot. Done when a round trip works over Tailscale from a laptop.
 3. **M2 — Phone app, screen on.** Kotlin push-to-talk: speech to text, send to the bridge, read the reply aloud. Done when one spoken question gets a spoken answer.
 4. **M3 — Session switching.** Registry built from every project, "Bridge, …" commands, catch-up, general chat path. See "Session switching" and "Continuity between PC and phone" above. Done when "switch to byte battle", a question, then "back to chat" all work, and switching to a session open at the PC doesn't corrupt it.
-5. **M4 — Spoken approvals.** `canUseTool` reads edits and commands aloud and waits for approve or deny. Done when a denied edit leaves the file untouched.
+5. **M4 — Spoken approvals.** `canUseTool` reads edits and commands aloud and waits for approve or deny. The app also listens while it waits for a reply, so "Bridge, stop" works from the phone (the bridge already accepts stop while busy). Done when a denied edit leaves the file untouched.
 6. **M5 — Truly hands-free.** Default-assistant registration, earbud trigger, foreground service with the screen locked. Done when a full walk goes by without touching the phone.
 
 ## Later phase: full phone assistant

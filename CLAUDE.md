@@ -117,7 +117,7 @@ Stop when these pass. Summarize what you built and what Chris needs to do by han
 
 ## Later milestones (don't build yet)
 
-- **M4:** spoken approvals through the SDK's `canUseTool` callback.
+- **M4:** spoken approvals through the SDK's `canUseTool` callback. Also: the app keeps listening while it waits for a reply, so "Bridge, stop" can be said from the phone. The bridge already accepts stop while busy.
 - **M5:** default-assistant trigger (JBL Tune Flex gesture on the Pixel 9), works with the screen locked, earbud microphone, notifications when long work finishes.
 
 See `docs/DESIGN.md` for the full plan.
