@@ -4,9 +4,6 @@ Voice control for Claude Code. Talk through Bluetooth earbuds, and Voice Bridge 
 
 **Why:** the Claude app's voice mode only works in regular chats, and Claude Code's remote access is text-and-tap only. This closes that gap, so you can keep working on a project while away from the desk.
 
-<!-- Demo GIF: replace with a 10–20 second capture of a spoken question and the spoken reply -->
-![Voice Bridge demo](docs/demo.gif)
-
 **Stack:** TypeScript (Node, [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), WebSocket) · Kotlin + Jetpack Compose (Android) · Tailscale · Windows Task Scheduler
 
 ```
