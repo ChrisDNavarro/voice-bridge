@@ -59,14 +59,16 @@ class Conversation private constructor(private val app: Application) {
     private val scope = MainScope()
     private val mic = EarbudMic(app) { settings.earbudMic }
 
-    private var current by mutableStateOf(UiState(target = settings.lastTarget))
+    private val history = TurnStore(java.io.File(app.filesDir, "turns.json"))
+    private var current by mutableStateOf(UiState(target = settings.lastTarget, turns = history.load()))
 
     var state: UiState
         get() = current
         private set(value) {
-            val before = current.phase
+            val before = current
             current = value
-            if (before != value.phase) phaseChanged(value.phase)
+            if (before.turns !== value.turns) history.save(value.turns)
+            if (before.phase != value.phase) phaseChanged(value.phase)
         }
     var voices by mutableStateOf<List<VoiceOption>>(emptyList())
         private set
@@ -223,6 +225,10 @@ class Conversation private constructor(private val app: Application) {
             say("I didn't catch that.")
             return
         }
+        PhoneCommands.parse(question)?.let {
+            runPhoneCommand(it, question)
+            return
+        }
         val token = settings.token()
         if (token == null) {
             state = state.copy(partial = "", notice = "The saved token couldn't be read. Enter it again in Settings.")
@@ -259,6 +265,31 @@ class Conversation private constructor(private val app: Application) {
         }
     }
 
+    /**
+     * Opens the Claude app (set by the activity while it is on screen). Returns
+     * something to say, such as "unlock first" or "not installed", or null.
+     */
+    var openClaudeApp: (() -> String?)? = null
+
+    /** A command the phone handles itself; nothing goes to the bridge. */
+    private fun runPhoneCommand(command: PhoneCommand, said: String) {
+        when (command) {
+            PhoneCommand.OPEN_CLAUDE_APP -> {
+                val turn = Turn(id = UUID.randomUUID().toString(), question = said, answer = "Opening the Claude app.")
+                state = state.copy(phase = Phase.IDLE, partial = "", turns = state.turns + turn)
+                val open = openClaudeApp
+                val problem = if (open == null) "Open Voice Bridge first, then say it again." else open()
+                if (problem != null) {
+                    update(turn.id) { it.copy(answer = null, error = problem) }
+                    say(problem)
+                }
+            }
+        }
+    }
+
+    /** Speak a message from the screen (the activity), e.g. after the phone was unlocked. */
+    fun announce(text: String) = say(text)
+
     /** Claude wants to act: show and read the request, then listen for the answer. */
     private fun onApproval(approval: ServerMessage.Approval) {
         if (!waiting) return
@@ -273,6 +304,16 @@ class Conversation private constructor(private val app: Application) {
     private fun onHeardWhileWaiting(said: String) {
         if (said.isEmpty()) {
             state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, partial = "")
+            return
+        }
+        if (PhoneCommands.parse(said) == PhoneCommand.OPEN_CLAUDE_APP && !listenAfterSpeech && heardFor == Listen.WHILE_WAITING) {
+            // Claude keeps working; its reply and any approval are still spoken.
+            val turn = Turn(id = UUID.randomUUID().toString(), question = said, answer = "Opening the Claude app. Claude keeps working here.")
+            state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, partial = "", turns = state.turns + turn)
+            openClaudeApp?.invoke()?.let { problem ->
+                update(turn.id) { it.copy(answer = null, error = problem) }
+                say(problem)
+            }
             return
         }
         val token = settings.token() ?: return

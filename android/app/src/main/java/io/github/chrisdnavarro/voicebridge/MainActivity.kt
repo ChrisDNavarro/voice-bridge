@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         conversation.visible = true
+        conversation.openClaudeApp = ::openClaudeApp
         Notices.clearReply(this)
     }
 
@@ -146,6 +147,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         conversation.visible = false
+        conversation.openClaudeApp = null
         if (overLockScreen) {
             // The turn carries on in VoiceService; the next power press shows the lock screen again.
             overLockScreen = false
@@ -169,6 +171,35 @@ class MainActivity : ComponentActivity() {
             val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             if (on) window.addFlags(flags) else window.clearFlags(flags)
         }
+    }
+
+    /**
+     * "Bridge, open Claude": hand off to the Claude app's assistant (voice)
+     * screen, or just open the app. It doesn't show over the lock screen, so
+     * unlock first. Returns something to say, or null.
+     */
+    private fun openClaudeApp(): String? {
+        val intent = claudeAppIntent() ?: return "The Claude app isn't installed."
+        if (!isLocked()) {
+            startActivity(intent)
+            return null
+        }
+        whenUnlocked {
+            try {
+                startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                conversation.announce("I couldn't open the Claude app.")
+            }
+        }
+        return "Unlock your phone to open Claude."
+    }
+
+    private fun claudeAppIntent(): Intent? {
+        val tries = listOf(Intent.ACTION_ASSIST, Intent.ACTION_VOICE_COMMAND).map { action ->
+            Intent(action).setPackage(PhoneCommands.CLAUDE_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return tries.firstOrNull { it.resolveActivity(packageManager) != null }
+            ?: packageManager.getLaunchIntentForPackage(PhoneCommands.CLAUDE_PACKAGE)
     }
 
     private fun isLocked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked

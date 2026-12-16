@@ -213,6 +213,9 @@ M2–M4 need the phone in hand: unlock, open the app, tap. In M5, Chris starts a
 - **Earbud microphone.** Android records from Bluetooth earbuds only over the call link (SCO, or LE Audio). While listening, the earbuds are made the communication device. Afterwards they're released, so replies play over the normal high-quality link and music resumes while Claude works. It needs Android 12+, and a setting turns it off.
 - **Finished work.** A reply that arrives while the app isn't on screen is spoken and also posted as a notification.
 
+- **Claude app hand-off.** claude.ai chats can't be reached from the bridge, because there is no API for them. So "Bridge, open Claude" is handled on the phone: it opens the Claude app's assistant screen if it has one, otherwise the app. That conversation is saved in the Claude app as usual. The earbud gesture brings Voice Bridge back. Claude Code work started before the hand-off keeps going, and its reply and approvals are still spoken.
+- **Saved history.** The phone's conversation (last 100 turns) is saved in app storage, so switching apps, or Android closing Voice Bridge, doesn't lose it. The bridge already remembers the active session in `state.json`.
+
 ### Open questions (test on the phone)
 
 - Whether the earbuds' mic is really what the recognizer hears while the earbuds are the communication device. Fallback: the `BluetoothHeadset` voice-recognition API, which needs the Nearby devices permission.

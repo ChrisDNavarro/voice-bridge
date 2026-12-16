@@ -55,3 +55,59 @@ class HandsFreeTest {
         assertTrue(cut.endsWith("…"))
     }
 }
+
+class PhoneCommandTest {
+    @Test
+    fun opensTheClaudeApp() {
+        for (said in listOf(
+            "Bridge, open Claude",
+            "bridge open claude",
+            "Bridge, open the Claude app.",
+            "Bridge open cloud",
+            "Hey bridge, launch Claude please",
+            "Bridge, switch to the Claude app",
+        )) {
+            assertEquals(said, PhoneCommand.OPEN_CLAUDE_APP, PhoneCommands.parse(said))
+        }
+    }
+
+    @Test
+    fun leavesEverythingElseToTheBridge() {
+        for (said in listOf(
+            "open Claude",
+            "Bridge, switch to byte battle",
+            "Bridge, open claude code in byte battle",
+            "What does Claude think about clouds?",
+            "Bridge, back to chat",
+            "Bridge, switch to Claude",
+        )) {
+            assertNull(said, PhoneCommands.parse(said))
+        }
+    }
+}
+
+class TurnStoreTest {
+    @Test
+    fun roundTripsTheConversation() {
+        val turns = listOf(
+            Turn("1", "What's left?", answer = "Two tests."),
+            Turn("2", null, answer = "Claude wants to edit a.ts. Approve or deny?"),
+            Turn("3", "Bridge, switch to x", error = "Busy"),
+        )
+        assertEquals(turns, TurnStore.decode(TurnStore.encode(turns)))
+    }
+
+    @Test
+    fun marksQuestionsThatNeverGotAReply() {
+        val back = TurnStore.decode(TurnStore.encode(listOf(Turn("1", "Run the tests"))))
+        assertEquals(TurnStore.INTERRUPTED, back.single().error)
+    }
+
+    @Test
+    fun keepsOnlyTheLatestTurns() {
+        val many = (1..150).map { Turn("$it", "q$it", answer = "a$it") }
+        val back = TurnStore.decode(TurnStore.encode(many))
+        assertEquals(TurnStore.MAX_TURNS, back.size)
+        assertEquals("150", back.last().id)
+    }
+}

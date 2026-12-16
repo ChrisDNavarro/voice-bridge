@@ -89,8 +89,10 @@ Design and experiment: `docs/DESIGN.md`, "Spoken approvals (M4 design)". Built i
 4. **Earbud microphone.** While listening, the earbuds are made the communication device (Bluetooth SCO or LE Audio, Android 12+), and released afterwards so replies play over the normal link. A setting turns it off; without earbuds the phone's mic is used.
 5. **Notifications when work finishes.** A reply (or failure) that arrives while the app isn't on screen is also posted as a notification, which opening the app clears.
 6. **Settings:** a "Hands-free" section showing whether Voice Bridge is the digital assistant, with a button to the system page where it's chosen, and the earbud-mic switch.
-7. **No bridge changes.** No other app features (no wake word, no phone actions).
-8. **Tests:** trigger actions and what a trigger does in each phase, earbud mic choice, notification preview.
+7. **Hand-off to the Claude app** (Chris asked, Dec 16): "Bridge, open Claude" (or "launch Claude", "switch to the Claude app") is handled on the phone, never sent to the bridge. It opens the Claude app's assistant screen, or the app itself, unlocking first if needed. claude.ai chats have no API, so this is the only way to reach them. It works while Claude is working too, and that work carries on: its reply and approvals are still spoken. The earbud gesture brings Voice Bridge back.
+8. **History that survives switching** (Chris asked, Dec 16): the phone's conversation is saved in app storage (last 100 turns) and restored when the app restarts. A question whose reply never arrived because the app was closed says so, and suggests "Bridge, repeat". The bridge already keeps the active session.
+9. **No bridge changes.** No other app features (no wake word, no phone actions beyond opening the Claude app).
+10. **Tests:** trigger actions and what a trigger does in each phase, earbud mic choice, notification preview, the open-Claude command, saved history.
 
 ### Done when
 
@@ -98,8 +100,9 @@ Design and experiment: `docs/DESIGN.md`, "Spoken approvals (M4 design)". Built i
 2. An approval during a locked-screen turn is spoken and answered by voice.
 3. The earbuds' microphone hears the question.
 4. A long task that finishes while the phone is locked leaves a notification.
-5. `gradlew test` passes.
-6. A full walk goes by without touching the phone.
+5. "Bridge, open Claude" opens the Claude app, the earbud gesture comes back, and the conversation and session are where they were.
+6. `gradlew test` passes.
+7. A full walk goes by without touching the phone.
 
 Stop when these pass. Summarize what you built and what Chris needs to do by hand.
 
