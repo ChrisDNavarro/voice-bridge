@@ -80,7 +80,7 @@ Control phrases start with "Bridge", so a command is never confused with a messa
 | Anything else | Sent to the active session | Claude's reply |
 
 - Replies start with a spoken summary of 2 sentences or fewer; the full text is saved in the app.
-- Approvals always state the action ("Claude wants to edit GameBoard.ts. Approve or deny?"). 30 seconds of silence counts as deny.
+- Approvals always state the action ("Claude wants to edit GameBoard.ts. Approve or deny?"). 60 seconds without an answer counts as deny (see "Spoken approvals").
 
 ## Session switching (M3 design, Dec 10, 2026)
 
@@ -158,6 +158,38 @@ The goal: anything Claude is doing on the PC can be reached from the phone, and 
 
 - **Know when work finishes.** Once Claude can act (M4), a long task that finishes while Chris is away sends a phone notification, using the M5 background service.
 - **General chat (built in M3).** The bridge's "Bridge, back to chat" path keeps its own chat history on the PC, under `%APPDATA%\voice-bridge\chat`. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
+
+## Spoken approvals (M4 design, Dec 16, 2026)
+
+Until M3, every Claude Code turn from the phone ran in plan mode: read-only. In M4, sessions can act, and Chris approves each action by voice.
+
+### Experiment (Dec 16, 2026)
+
+A throwaway folder had a `.claude/settings.local.json` that allowed `Edit`, `Write` and `Bash(echo:*)`. Claude was asked to read a file, edit it, and run `echo hi`, with a `canUseTool` callback that denied everything. The run was done twice:
+
+- **Without a hook:** the callback was never called. The allow rules let the edit and the command run, and the file changed. Settings allow rules skip `canUseTool`, and the SDK loads every settings file by default.
+- **With a `PreToolUse` hook that answers `ask`** for tools that aren't read-only: the callback was called for the edit and the command, the denied edit left the file untouched, and the read went through without a question.
+- **On this PC, Claude's shell tool is `PowerShell`, not `Bash`.** The M1 push/deploy block only listed `Bash(...)` patterns. Plan mode hid that gap until now.
+- The callback's `title` field was empty, so the bridge writes its own spoken description.
+
+### Design
+
+- **Who asks:** the bridge's `PreToolUse` hook sees every tool call first.
+  - Read-only tools: no decision, so the normal rules apply (reads inside the project just run).
+  - A shell command that mentions push, deploy, or publish anywhere: **deny**, with no question asked.
+  - Anything under a deny-listed folder: **deny**.
+  - Everything else: **ask**, which reaches `canUseTool`.
+- **What Chris hears:** one sentence that names the action and the file or command, then "Approve or deny?" For example: "Claude wants to edit physics.ts, changing 3 lines. Approve or deny?"
+- **What he can say:**
+  - "approve" or "deny".
+  - "approve all": approves the rest of this one request. The next question asks again.
+  - "Bridge, stop": denies and stops.
+- **Silence:** no answer in 60 seconds counts as deny. (The earlier plan said 30 seconds, but reading the request aloud and starting the recognizer take part of that time.)
+- **Protocol:** the bridge pushes an `approval` frame to connected clients. The answer is an ordinary `ask`, which the busy check sends to the approval. Old clients just time out, which is a deny.
+- **Phone:** speaks the request, then listens automatically. Tapping while Claude is working also listens, so "Bridge, stop" works mid-task.
+- **Unchanged:**
+  - General chat and recaps stay read-only.
+  - The live-session policy from M3 still applies before every turn.
 
 ## Networking and security
 

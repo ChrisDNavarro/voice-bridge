@@ -34,8 +34,8 @@ voice-bridge/
   README.md          what the project is and how to run it
   docs/DESIGN.md     architecture and decisions (source of truth)
   spikes/m0/         Milestone 0 spike, done (proved resume-by-session-ID works)
-  bridge/            Milestone 1: the PC bridge server (done)
-  android/           Milestone 2: the phone app (done)
+  bridge/            Milestones 1 and 3: the PC bridge server (done)
+  android/           Milestone 2: the phone app (done); target display added in M3
 ```
 
 ## Done: M1 — Bridge with text only
@@ -59,65 +59,76 @@ voice-bridge/
 - Build with the Unity-bundled JDK 17 and Android SDK, **read-only**: `C:\Program Files\Unity\Hub\Editor\6000.0.40f1\Editor\Data\PlaybackEngines\AndroidPlayer`. compileSdk/targetSdk are 35 and build-tools is 34.0.0. Never run `sdkmanager` against it. `local.properties` stays out of git.
 - Install with that SDK's `platform-tools\adb.exe install -r`.
 
-## Current milestone: M3 — Session switching and general chat
+## Done: M3 — Session switching and general chat
 
-**Goal:** by voice, Chris can switch between any of his Claude Code sessions (across every personal project) and a general chat, find out where he is, and catch up on what happened at the PC, without corrupting a session that is open in a terminal. The design is in `docs/DESIGN.md`, sections "Session switching (M3 design)" and "Continuity between PC and phone".
+- **Registry:** every session from `listSessions()`, grouped by project. Names come from folder names, and labels from the title (`bridge/src/registry.ts`, `names.ts`). Sessions under `denyDirs`, under Temp, and in the chat folder are never listed, matched, spoken, or resumed.
+- **"Bridge, …" commands:** these go through `bridge/src/router.ts`: switch (it asks "which one?", answered by label or position), list, where am I, name this session, what happened here, new session in, new chat, back to chat, repeat, stop. The active target persists in `%APPDATA%\voice-bridge\state.json`.
+- **Live-session policy** (experiment in `docs/DESIGN.md`): a session open at the PC, or changed there in the last 2 minutes, is never resumed. The bridge offers "branch it" (fork) or "catch me up" instead, and checks before every turn.
+- **General chat** runs in `%APPDATA%\voice-bridge\chat`, with web search only. Recaps run with no tools and `persistSession: false`.
+- **Replies** carry `target: { kind, display }`, and the app shows it under the title.
+
+## Current milestone: M4 — Spoken approvals
+
+**Goal:** Claude Code sessions can edit files and run commands when Chris is away from the PC, but only after he approves each action by voice. Push and deploy stay impossible. The design and the experiment behind it are in `docs/DESIGN.md`, "Spoken approvals (M4 design)".
 
 ### Must do
 
-1. **Registry**
-   - Build the session list from `listSessions()` with no `dir`, so it covers every project. Refresh it on demand and cache it briefly.
-   - **Project name** comes from the folder name: `byte-battle` → "byte battle".
-   - **Session label** is a few key words from the session's `customTitle`, else its summary, else its first prompt.
-   - Optional `%APPDATA%\voice-bridge\sessions.json` adds aliases (other spellings), pins, and hidden sessions.
-2. **Deny list (hard rule 1)**
-   - `denyDirs` in config lists folders to exclude.
-   - Sessions under them are never listed, matched, spoken, or resumed.
+1. **Permission mode.** Session turns (resume, new session, branch) run in `permissionMode: "default"` with a `canUseTool` callback. General chat and recaps stay as they are: plan mode, with web search only or no tools.
+2. **Every change is asked about.** A `PreToolUse` hook answers `ask` for every tool that isn't read-only, so Chris's allow rules in settings files can't skip the voice check (the experiment showed they do otherwise). Reads inside the project need no approval.
+3. **Push and deploy are refused, never asked** (hard rule 7):
+   - The hook denies any shell command (`Bash`, `PowerShell`, or any tool with a `command` input) that mentions git push or a deploy or publish command anywhere in its text.
+   - `BLOCKED_TOOLS` also covers `PowerShell(...)`.
    - Test it.
-3. **Active target**
-   - The bridge tracks the current target: the general chat, or one session (project plus label).
-   - It survives reconnects. Each new question goes to the active target.
-4. **Command router**
-   - A message whose first word is "Bridge" is a command. Be lenient: the recognizer may add punctuation or change capitals. Everything else goes to the active target.
-   - Commands: switch to `<name>`, list sessions, where am I, name this session `<label>` (`renameSession()`), what happened here, new session in `<project>`, new chat, back to chat, repeat, stop.
-   - Each command answers with a short spoken confirmation. "Stop" aborts the running Claude call.
-5. **Matching**
-   - Normalize case and punctuation, then do bounded fuzzy matching on project, label, and aliases.
-   - "Switch to `<project>`" goes to the project's most recently active session and says which one.
-   - When several sessions are recent, or a match is unsure, ask: "physics, menus, or the save bug?" Then accept the next answer as a choice, by label or by position ("the second one").
-   - Never guess below the threshold.
-6. **Live-session policy**
-   - Follow the result of the M3 experiment (resumed vs. live terminal session). Record the experiment and its result in `docs/DESIGN.md`.
-   - The phone must never corrupt a terminal session.
-7. **Catch-up:** "What happened here?" gives a short spoken recap of the active session's latest messages, read with `getSessionMessages()`. Summarizing must not create a visible extra session or write into the user's session.
-8. **New session:** "New session in `<project>`" starts a normal Claude Code session in that folder with a speakable title. It must show in `claude --resume` at the PC.
-9. **General chat**
-   - A separate chat path through the Agent SDK. Its history and working folder live under `%APPDATA%\voice-bridge\chat`, not in a project.
-   - It is read-only, with no tools that touch the user's files.
-   - "New chat" starts fresh. "Back to chat" resumes the last chat.
-10. **Protocol**
-    - Stay backward compatible.
-    - Replies also carry the active target, so the app can show it.
-    - Command answers come back as normal `reply` frames.
-    - Document the changes in `bridge/README.md`.
-11. **App:** show the active target ("byte battle · physics" or "Chat") on the talk screen. No other app features.
-12. **Permissions are unchanged:** everything stays in `permissionMode: "plan"`, and push and deploy stay blocked. Spoken approvals are M4.
-13. **Tests** cover name normalization, matching and ambiguity, ordinal answers, the command parser, the deny list, and the registry built from fake `listSessions()` data.
+4. **Deny list:** the hook denies any tool call whose path or command points under `denyDirs` (hard rule 1).
+5. **Spoken request.** The bridge describes each action in one short sentence, for example:
+   - "Claude wants to edit physics.ts, changing 3 lines."
+   - "Claude wants to create notes.md."
+   - "Claude wants to run a command: Run the tests. The command is npm test."
+   - Long commands are shortened.
+   - Each request ends with "Approve or deny?"
+6. **Answers:**
+   - "approve" (or yes, do it, go ahead): allow.
+   - "deny" (or no, don't, skip): deny. Claude is told "Chris denied this" and carries on.
+   - "approve all": allow the rest of this one request's actions without asking. Push and deploy stay refused.
+   - "Bridge, stop": deny and abort the run.
+   - Anything else gets "Say approve or deny."
+   - No answer within 60 seconds counts as deny.
+   - Requests are asked one at a time, in order.
+7. **Timeout:** time spent waiting for an approval doesn't count toward `requestTimeoutMs`.
+8. **Protocol** (backward compatible):
+   - Server → client: `{ "type": "approval", "id": "<ask id>", "approvalId": "<id>", "text": "<spoken request>", "timeoutMs": 60000 }`, sent to every connected client.
+   - The answer is an ordinary `ask` whose text is the answer. While an approval is pending, the busy check sends it to the approval instead of rejecting it, and the reply confirms ("Approved.", "Denied.").
+   - Older clients ignore `approval` frames, so their requests are denied after the timeout.
+   - Document it in `bridge/README.md`.
+9. **App:**
+   - While waiting for a reply, an `approval` frame is spoken, and the app then listens for the answer automatically and sends it.
+   - Tapping the ensō while waiting starts listening too, so "Bridge, stop" works from the phone.
+   - The approval and the answer appear in the conversation.
+   - No other app features.
+10. **Test client:** `scripts/client.ts` prints `approval` frames. An answer can be sent from a second client.
+11. **Log:** each approval request and its outcome (allowed, denied, timed out, refused) goes in `bridge.log`, without file contents.
+12. **Tests:**
+    - the push/deploy detector (including PowerShell, prefixes like `cd x; git push`, and `git -C dir push`)
+    - the deny-list check
+    - the spoken descriptions
+    - answer parsing
+    - the approval queue (timeout, approve all, stop)
+    - the router passing approvals only for session turns
+    - Android protocol parsing for `approval`
 
 ### Done when
 
-1. "Bridge, switch to `<project>`", then a question, then "Bridge, back to chat", then a question all work by voice from the phone. Each switch is confirmed aloud.
-2. A project with several recent sessions gets asked about, and answering with a label or a position works.
-3. "Bridge, where am I?", "list sessions", and "what happened here?" give correct, short spoken answers.
-4. Switching to a session that is open in a terminal follows the live-session policy, and the terminal session's history stays intact.
-5. Deny-listed folders never show up in any answer.
+1. From the phone, a request that needs an edit is spoken. "Deny" leaves the file untouched, and "approve" makes the edit.
+2. A command is spoken as a command and runs only after "approve".
+3. A push or deploy is refused without being asked, even through PowerShell, and even when the folder's settings allow it.
+4. "Bridge, stop" said from the phone while Claude is working stops it.
+5. No answer within 60 seconds counts as deny.
 6. Bridge tests and `gradlew test` pass.
 
-Stop when these pass. Summarize what you built and what Chris needs to do by hand. Don't start M4.
+Stop when these pass. Summarize what you built and what Chris needs to do by hand. Don't start M5.
 
 ## Later milestones (don't build yet)
 
-- **M4:** spoken approvals through the SDK's `canUseTool` callback. Also: the app keeps listening while it waits for a reply, so "Bridge, stop" can be said from the phone. The bridge already accepts stop while busy.
 - **M5:** default-assistant trigger (JBL Tune Flex gesture on the Pixel 9), works with the screen locked, earbud microphone, notifications when long work finishes.
 
 See `docs/DESIGN.md` for the full plan.
