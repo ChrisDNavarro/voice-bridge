@@ -34,8 +34,8 @@ voice-bridge/
   README.md          what the project is and how to run it
   docs/DESIGN.md     architecture and decisions (source of truth)
   spikes/m0/         Milestone 0 spike, done (proved resume-by-session-ID works)
-  bridge/            Milestones 1 and 3: the PC bridge server (done)
-  android/           Milestone 2: the phone app (done); target display added in M3
+  bridge/            Milestones 1, 3 and 4: the PC bridge server
+  android/           Milestone 2: the phone app (done); target display in M3, approvals in M4, hands-free in M5
 ```
 
 ## Done: M1 — Bridge with text only
@@ -67,68 +67,42 @@ voice-bridge/
 - **General chat** runs in `%APPDATA%\voice-bridge\chat`, with web search only. Recaps run with no tools and `persistSession: false`.
 - **Replies** carry `target: { kind, display }`, and the app shows it under the title.
 
-## Current milestone: M4 — Spoken approvals
+## Built: M4 — Spoken approvals (Chris's voice checks pending)
 
-**Goal:** Claude Code sessions can edit files and run commands when Chris is away from the PC, but only after he approves each action by voice. Push and deploy stay impossible. The design and the experiment behind it are in `docs/DESIGN.md`, "Spoken approvals (M4 design)".
+Design and experiment: `docs/DESIGN.md`, "Spoken approvals (M4 design)". Built in commit 3f5c66f, and the PC end-to-end checks passed. Mark it done in `README.md` only after Chris's phone checks pass (deny/approve an edit, approve a command, push refused, "Bridge, stop" from the phone, 60 s silence = deny).
+
+- **Session turns** (resume, new session, branch) run in `permissionMode: "default"` with `canUseTool`. General chat and recaps stay read-only.
+- **`PreToolUse` hook** (`bridge/src/guard.ts`): read-only tools pass. Push/deploy/publish anywhere in a shell command (`Bash`, `PowerShell`, any `command` input) is denied without asking (hard rule 7). Anything under `denyDirs` is denied. Everything else is "ask", so settings allow rules can't skip the voice check. On this PC Claude's shell tool is `PowerShell`.
+- **Approvals** (`bridge/src/approvals.ts`): one at a time, spoken as one sentence ending "Approve or deny?". Answers: approve, deny, approve all (rest of this request), "Bridge, stop". 60 s of silence = deny. Waiting doesn't count toward `requestTimeoutMs`.
+- **Protocol:** server → client `{ "type": "approval", "id", "approvalId", "text", "timeoutMs" }` to every client. The answer is an ordinary `ask`, which the busy check routes to the pending approval.
+- **App:** speaks the request, then listens for the answer. Tapping while Claude works also listens.
+
+## Current milestone: M5 — Truly hands-free
+
+**Goal:** Chris starts a question from the earbuds with the phone locked in his pocket, hears and answers everything (replies, approvals) through the earbuds, and never touches the phone during a walk. Design in `docs/DESIGN.md`, "Hands-free (M5 design)".
 
 ### Must do
 
-1. **Permission mode.** Session turns (resume, new session, branch) run in `permissionMode: "default"` with a `canUseTool` callback. General chat and recaps stay as they are: plan mode, with web search only or no tools.
-2. **Every change is asked about.** A `PreToolUse` hook answers `ask` for every tool that isn't read-only, so Chris's allow rules in settings files can't skip the voice check (the experiment showed they do otherwise). Reads inside the project need no approval.
-3. **Push and deploy are refused, never asked** (hard rule 7):
-   - The hook denies any shell command (`Bash`, `PowerShell`, or any tool with a `command` input) that mentions git push or a deploy or publish command anywhere in its text.
-   - `BLOCKED_TOOLS` also covers `PowerShell(...)`.
-   - Test it.
-4. **Deny list:** the hook denies any tool call whose path or command points under `denyDirs` (hard rule 1).
-5. **Spoken request.** The bridge describes each action in one short sentence, for example:
-   - "Claude wants to edit physics.ts, changing 3 lines."
-   - "Claude wants to create notes.md."
-   - "Claude wants to run a command: Run the tests. The command is npm test."
-   - Long commands are shortened.
-   - Each request ends with "Approve or deny?"
-6. **Answers:**
-   - "approve" (or yes, do it, go ahead): allow.
-   - "deny" (or no, don't, skip): deny. Claude is told "Chris denied this" and carries on.
-   - "approve all": allow the rest of this one request's actions without asking. Push and deploy stay refused.
-   - "Bridge, stop": deny and abort the run.
-   - Anything else gets "Say approve or deny."
-   - No answer within 60 seconds counts as deny.
-   - Requests are asked one at a time, in order.
-7. **Timeout:** time spent waiting for an approval doesn't count toward `requestTimeoutMs`.
-8. **Protocol** (backward compatible):
-   - Server → client: `{ "type": "approval", "id": "<ask id>", "approvalId": "<id>", "text": "<spoken request>", "timeoutMs": 60000 }`, sent to every connected client.
-   - The answer is an ordinary `ask` whose text is the answer. While an approval is pending, the busy check sends it to the approval instead of rejecting it, and the reply confirms ("Approved.", "Denied.").
-   - Older clients ignore `approval` frames, so their requests are denied after the timeout.
-   - Document it in `bridge/README.md`.
-9. **App:**
-   - While waiting for a reply, an `approval` frame is spoken, and the app then listens for the answer automatically and sends it.
-   - Tapping the ensō while waiting starts listening too, so "Bridge, stop" works from the phone.
-   - The approval and the answer appear in the conversation.
-   - No other app features.
-10. **Test client:** `scripts/client.ts` prints `approval` frames. An answer can be sent from a second client.
-11. **Log:** each approval request and its outcome (allowed, denied, timed out, refused) goes in `bridge.log`, without file contents.
-12. **Tests:**
-    - the push/deploy detector (including PowerShell, prefixes like `cd x; git push`, and `git -C dir push`)
-    - the deny-list check
-    - the spoken descriptions
-    - answer parsing
-    - the approval queue (timeout, approve all, stop)
-    - the router passing approvals only for session turns
-    - Android protocol parsing for `approval`
+1. **Trigger.** The app handles `ASSIST` (so it can be chosen as the default digital assistant), `VOICE_COMMAND` (what an earbud's voice-assistant gesture sends over Bluetooth), and `VOICE_SEARCH_HANDS_FREE`. A trigger always means "I want to talk": idle → listen for a question; reading a reply → stop and listen; Claude working → listen (for "Bridge, stop"); reading an approval → listen for the answer.
+2. **Locked screen.** A trigger shows the talk screen over the lock screen and turns the screen on. When the screen goes off again, it shows the normal lock screen. Settings (host, token) only open after unlocking.
+3. **Foreground service.** While a turn is in progress (listening, waiting, speaking, approvals), a microphone-type foreground service with a quiet notification keeps the app able to hear, wait and speak with the screen off. It starts with the turn (the app is on screen then) and stops when the conversation goes idle. No always-on service.
+4. **Earbud microphone.** While listening, the earbuds are made the communication device (Bluetooth SCO or LE Audio, Android 12+), and released afterwards so replies play over the normal link. A setting turns it off; without earbuds the phone's mic is used.
+5. **Notifications when work finishes.** A reply (or failure) that arrives while the app isn't on screen is also posted as a notification, which opening the app clears.
+6. **Settings:** a "Hands-free" section showing whether Voice Bridge is the digital assistant, with a button to the system page where it's chosen, and the earbud-mic switch.
+7. **No bridge changes.** No other app features (no wake word, no phone actions).
+8. **Tests:** trigger actions and what a trigger does in each phase, earbud mic choice, notification preview.
 
 ### Done when
 
-1. From the phone, a request that needs an edit is spoken. "Deny" leaves the file untouched, and "approve" makes the edit.
-2. A command is spoken as a command and runs only after "approve".
-3. A push or deploy is refused without being asked, even through PowerShell, and even when the folder's settings allow it.
-4. "Bridge, stop" said from the phone while Claude is working stops it.
-5. No answer within 60 seconds counts as deny.
-6. Bridge tests and `gradlew test` pass.
+1. With the phone locked, the earbud gesture starts a question, and the reply plays in the earbuds.
+2. An approval during a locked-screen turn is spoken and answered by voice.
+3. The earbuds' microphone hears the question.
+4. A long task that finishes while the phone is locked leaves a notification.
+5. `gradlew test` passes.
+6. A full walk goes by without touching the phone.
 
-Stop when these pass. Summarize what you built and what Chris needs to do by hand. Don't start M5.
+Stop when these pass. Summarize what you built and what Chris needs to do by hand.
 
-## Later milestones (don't build yet)
+## Later (don't build yet)
 
-- **M5:** default-assistant trigger (JBL Tune Flex gesture on the Pixel 9), works with the screen locked, earbud microphone, notifications when long work finishes.
-
-See `docs/DESIGN.md` for the full plan.
+- **Full phone assistant** and the **wake word** option: see `docs/DESIGN.md`, "Later phase".

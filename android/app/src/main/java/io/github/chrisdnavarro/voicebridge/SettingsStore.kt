@@ -40,6 +40,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getFloat(KEY_RATE, 1.0f)
         set(v) = prefs.edit().putFloat(KEY_RATE, v).apply()
 
+    /** Hear through the earbuds' microphone when they're connected (M5). */
+    var earbudMic: Boolean
+        get() = prefs.getBoolean(KEY_EARBUD_MIC, true)
+        set(v) = prefs.edit().putBoolean(KEY_EARBUD_MIC, v).apply()
+
     fun hasToken(): Boolean = prefs.contains(KEY_TOKEN)
 
     /** The decrypted token, or null if none is saved or it can't be decrypted. */
@@ -59,6 +64,7 @@ class SettingsStore(context: Context) {
         const val KEY_VOICE = "voice"
         const val KEY_RATE = "speech_rate"
         const val KEY_TARGET = "last_target"
+        const val KEY_EARBUD_MIC = "earbud_mic"
     }
 }
 

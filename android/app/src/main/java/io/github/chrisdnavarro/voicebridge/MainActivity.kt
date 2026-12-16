@@ -1,8 +1,16 @@
 package io.github.chrisdnavarro.voicebridge
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.app.role.RoleManager
+import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,13 +55,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,26 +86,102 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 class MainActivity : ComponentActivity() {
+    private val conversation by lazy { Conversation.get(application) }
+    /** A hands-free trigger arrived; it is handled once the activity is resumed (in the foreground). */
+    private var pendingTrigger = false
+    /** Shown over the lock screen because of a trigger; undone when the activity leaves the screen. */
+    private var overLockScreen = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Notices.createChannels(this)
+        if (savedInstanceState == null) noteTrigger(intent)
         setContent {
             VoiceBridgeTheme {
-                val vm: MainViewModel = viewModel()
-                var showSettings by rememberSaveable { mutableStateOf(!vm.isConfigured) }
+                val vm = conversation
+                var showSettings by rememberSaveable { mutableStateOf(!vm.isConfigured && !isLocked()) }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (showSettings) {
                         BackHandler(enabled = vm.isConfigured) { showSettings = false }
                         SettingsScreen(vm, onDone = { showSettings = false })
                     } else {
-                        TalkScreen(vm, onOpenSettings = { vm.stopSpeaking(); showSettings = true })
+                        TalkScreen(vm, onOpenSettings = {
+                            vm.stopSpeaking()
+                            // Never show settings (host, token) over the lock screen.
+                            whenUnlocked { showSettings = true }
+                        })
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        noteTrigger(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        conversation.visible = true
+        Notices.clearReply(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingTrigger) {
+            pendingTrigger = false
+            val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasMic) conversation.onTrigger() else conversation.permissionDenied()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        conversation.visible = false
+        if (overLockScreen) {
+            // The turn carries on in VoiceService; the next power press shows the lock screen again.
+            overLockScreen = false
+            showOverLockScreen(false)
+        }
+    }
+
+    private fun noteTrigger(intent: Intent?) {
+        if (!Trigger.isTrigger(intent?.action)) return
+        pendingTrigger = true
+        overLockScreen = true
+        showOverLockScreen(true)
+    }
+
+    private fun showOverLockScreen(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(flags) else window.clearFlags(flags)
+        }
+    }
+
+    private fun isLocked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    private fun whenUnlocked(action: () -> Unit) {
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (!keyguard.isKeyguardLocked) {
+            action()
+            return
+        }
+        keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() = action()
+        })
     }
 }
 
@@ -130,24 +214,17 @@ fun VoiceBridgeTheme(content: @Composable () -> Unit) {
 // --- Talk screen ---------------------------------------------------------------
 
 @Composable
-fun TalkScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
+fun TalkScreen(vm: Conversation, onOpenSettings: () -> Unit) {
     val state = vm.state
     val context = LocalView.current.context
-    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.onTalkTapped() else vm.permissionDenied()
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[Manifest.permission.RECORD_AUDIO] == true) vm.onTalkTapped() else vm.permissionDenied()
     }
     val onTap = {
         val needsMic = state.phase == Phase.IDLE
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (needsMic && !hasMic) askMic.launch(Manifest.permission.RECORD_AUDIO) else vm.onTalkTapped()
-    }
-
-    // Keep the screen on while a turn is in progress (M2 is screen-on only).
-    val view = LocalView.current
-    DisposableEffect(state.phase) {
-        view.keepScreenOn = state.phase != Phase.IDLE
-        onDispose { view.keepScreenOn = false }
+        if (needsMic && !hasMic) askMic.launch(startPermissions()) else vm.onTalkTapped()
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -220,6 +297,14 @@ fun TalkScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     }
 }
 
+/** The microphone, plus (Android 13+) notifications for replies that land while the app is away. */
+private fun startPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        arrayOf(Manifest.permission.RECORD_AUDIO)
+    }
+
 @Composable
 private fun TurnView(turn: Turn) {
     Column(Modifier.fillMaxWidth()) {
@@ -279,10 +364,66 @@ private fun EnsoButton(phase: Phase, onTap: () -> Unit) {
     }
 }
 
+// --- Hands-free settings (M5) ------------------------------------------------
+
+@Composable
+private fun HandsFreeSettings(vm: Conversation) {
+    val context = LocalView.current.context
+    var earbudMic by remember { mutableStateOf(vm.settings.earbudMic) }
+    // Re-read when the screen comes back from the system's assistant settings.
+    var assistant by remember { mutableStateOf(isDefaultAssistant(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.currentStateFlow.collect { if (it == Lifecycle.State.RESUMED) assistant = isDefaultAssistant(context) }
+    }
+
+    Text("Hands-free", style = MaterialTheme.typography.titleMedium)
+    Text(
+        if (assistant) {
+            "Voice Bridge is the phone's digital assistant: the assistant gesture and the earbud's voice-assistant gesture start a question, even when the phone is locked."
+        } else {
+            "Make Voice Bridge the phone's digital assistant to start a question from the earbuds or the assistant gesture, even when the phone is locked."
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    OutlinedButton(onClick = { openAssistantSettings(context) }) {
+        Text(if (assistant) "Assistant settings" else "Choose digital assistant")
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Use the earbud microphone")
+            Text(
+                "When earbuds are connected. Turn off if listening fails with them.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(checked = earbudMic, onCheckedChange = { earbudMic = it; vm.chooseEarbudMic(it) })
+    }
+}
+
+private fun isDefaultAssistant(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        context.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
+
+/** The assistant can't be requested with a dialog; open the system page where it is chosen. */
+private fun openAssistantSettings(context: Context) {
+    val pages = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS)
+    for (page in pages) {
+        try {
+            context.startActivity(Intent(page))
+            return
+        } catch (e: ActivityNotFoundException) {
+            // Try the next one.
+        }
+    }
+}
+
 // --- Settings screen -----------------------------------------------------------
 
 @Composable
-fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
+fun SettingsScreen(vm: Conversation, onDone: () -> Unit) {
     var host by rememberSaveable { mutableStateOf(vm.settings.host) }
     var port by rememberSaveable { mutableStateOf(vm.settings.port.toString()) }
     var token by remember { mutableStateOf("") }
@@ -371,6 +512,9 @@ fun SettingsScreen(vm: MainViewModel, onDone: () -> Unit) {
             steps = 14,
         )
         OutlinedButton(onClick = { vm.previewVoice() }) { Text("Preview voice") }
+
+        Spacer(Modifier.height(8.dp))
+        HandsFreeSettings(vm)
 
         Spacer(Modifier.height(8.dp))
         Button(

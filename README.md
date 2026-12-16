@@ -21,13 +21,13 @@ Earbuds ──Bluetooth──> Android app (speech to text, text to speech)
 - **Resumes real Claude Code sessions by ID.** Proven first in a throwaway spike ([`spikes/m0/`](spikes/m0/)) before the server was built.
 - **Voice commands for switching.** "Bridge, ..." commands list, switch, rename and start sessions, and move between a session and general chat.
 - **Private network only.** Binds to the PC's Tailscale address and refuses to start on `0.0.0.0` or `::`. The shared token is checked in constant time during the WebSocket handshake, so an unauthenticated client never gets a socket.
-- **Locked down from the voice path.** Claude runs read-only (plan mode) until spoken approvals land. `git push` and deploy commands are blocked in every mode. API keys are stripped from the child environment so usage stays on the subscription plan.
+- **Locked down from the voice path.** Every edit and command is read aloud and runs only after a spoken "approve". `git push` and deploy commands are refused without asking, in Bash and PowerShell. API keys are stripped from the child environment so usage stays on the subscription plan.
 - **Runs unattended.** Starts at boot as a Task Scheduler task with no stored password, retries the bind until Tailscale is up, drops dead connections with heartbeats, and keeps the token out of logs.
 - **Tested.** Strict TypeScript with `node:test` suites for auth, config, protocol, routing and commands; JUnit tests for the Android client.
 
 ## Status
 
-M0–M3 done: session resume, bridge server, Android voice app, session switching and general chat. Next: M4 spoken approvals, then M5 hands-free trigger with the screen locked. Details in [`docs/DESIGN.md`](docs/DESIGN.md).
+M0–M3 done: session resume, bridge server, Android voice app, session switching and general chat. M4 spoken approvals is built, and its phone checks are pending. In progress: M5, hands-free from the earbuds with the screen locked. Details in [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Repo tour
 

@@ -1,11 +1,13 @@
 package io.github.chrisdnavarro.voicebridge
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -45,29 +47,46 @@ fun spokenCheck(result: ConnectionCheck): String = when (result) {
     ConnectionCheck.UNREACHABLE -> spokenFailure(FailureKind.UNREACHABLE)
 }
 
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+/**
+ * The conversation: listening, the bridge, and speech. There is one per
+ * process, not per screen, so a turn carries on when the screen locks or the
+ * activity goes away. While a turn is in progress, [VoiceService] keeps the
+ * app in the foreground so it can still hear and speak. Main thread only.
+ */
+class Conversation private constructor(private val app: Application) {
     val settings = SettingsStore(app)
     private val client = BridgeClient()
+    private val scope = MainScope()
+    private val mic = EarbudMic(app) { settings.earbudMic }
 
-    var state by mutableStateOf(UiState(target = settings.lastTarget))
-        private set
+    private var current by mutableStateOf(UiState(target = settings.lastTarget))
+
+    var state: UiState
+        get() = current
+        private set(value) {
+            val before = current.phase
+            current = value
+            if (before != value.phase) phaseChanged(value.phase)
+        }
     var voices by mutableStateOf<List<VoiceOption>>(emptyList())
         private set
     var checking by mutableStateOf(false)
         private set
 
-    // The callbacks run later on the main thread, after construction, so they
-    // go through member functions (a property can't reference itself here).
-    /** What the next recognized speech is for. */
-    private enum class Heard { QUESTION, APPROVAL_ANSWER, WHILE_WAITING }
+    /** The talk screen is showing. Replies that arrive while it isn't also go to a notification. */
+    var visible = false
 
-    private var heardFor = Heard.QUESTION
+    private var heardFor = Listen.QUESTION
     /** The main question is still waiting for Claude's reply. */
     private var waiting = false
     /** Listen for the approval answer once the request has been read aloud. */
     private var listenAfterSpeech = false
     private var answerRetries = 0
+    /** Bumped whenever listening starts or stops, so a late "mic ready" is ignored. */
+    private var listenGeneration = 0
 
+    // The callbacks run later on the main thread, after construction, so they
+    // go through member functions (a property can't reference itself here).
     private val speaker = Speaker(
         app,
         onReady = ::onSpeakerReady,
@@ -81,11 +100,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onError = ::onListenError,
     )
 
+    /** Keep the app alive and audible while a turn is in progress; route the mic only while listening. */
+    private fun phaseChanged(phase: Phase) {
+        if (phase == Phase.THINKING || phase == Phase.IDLE) mic.release()
+        if (phase == Phase.IDLE && !waiting) {
+            VoiceService.stop(app)
+        } else if (hasMic()) {
+            VoiceService.show(app, statusText(phase))
+        }
+    }
+
+    private fun statusText(phase: Phase): String = when (phase) {
+        Phase.LISTENING -> "Listening"
+        Phase.SPEAKING -> "Speaking"
+        else -> "Claude is working"
+    }
+
+    private fun hasMic(): Boolean =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     private fun onSpeechFinished() {
         if (state.phase != Phase.SPEAKING) return
         if (listenAfterSpeech) {
             listenAfterSpeech = false
-            listen(Heard.APPROVAL_ANSWER)
+            listen(Listen.APPROVAL_ANSWER)
             return
         }
         state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE)
@@ -93,7 +131,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onListenError(message: String) {
         if (state.phase != Phase.LISTENING) return
-        if (heardFor == Heard.APPROVAL_ANSWER && answerRetries < 1) {
+        if (heardFor == Listen.APPROVAL_ANSWER && answerRetries < 1) {
             answerRetries++
             listenAfterSpeech = true
             say("Say approve or deny.")
@@ -117,13 +155,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             Phase.IDLE -> startListening()
             Phase.LISTENING -> listener.stop()
             // While Claude works: listen anyway, for "Bridge, stop" or an approval answer.
-            Phase.THINKING -> listen(Heard.WHILE_WAITING)
+            Phase.THINKING -> listen(Listen.WHILE_WAITING)
             Phase.SPEAKING -> {
                 speaker.stop()
                 if (listenAfterSpeech) {
                     // Tapped while an approval request was being read: answer right away.
                     listenAfterSpeech = false
-                    listen(Heard.APPROVAL_ANSWER)
+                    listen(Listen.APPROVAL_ANSWER)
                 } else {
                     state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, notice = null)
                 }
@@ -131,32 +169,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun listen(purpose: Heard) {
+    /** The assistant gesture or the earbud button: start listening, whatever is going on. */
+    fun onTrigger() {
+        val purpose = Trigger.respond(state.phase, waiting, listenAfterSpeech) ?: return
+        listenAfterSpeech = false
+        if (purpose == Listen.QUESTION) startListening() else listen(purpose)
+    }
+
+    private fun listen(purpose: Listen) {
         if (!listener.isAvailable) return
         heardFor = purpose
-        speaker.stop()
-        state = state.copy(phase = Phase.LISTENING, partial = "", notice = null)
-        listener.start()
+        beginListening()
     }
 
     private fun startListening() {
-        heardFor = Heard.QUESTION
+        heardFor = Listen.QUESTION
         if (!settings.isConfigured) {
             state = state.copy(notice = "Set up the bridge in Settings first.")
+            say("Set up the bridge in Voice Bridge settings first.")
             return
         }
         if (!listener.isAvailable) {
             state = state.copy(notice = "Speech recognition isn't available on this phone.")
             return
         }
+        beginListening()
+    }
+
+    /** Route the mic to the earbuds if they're connected, then start the recognizer. */
+    private fun beginListening() {
         speaker.stop()
+        val generation = ++listenGeneration
         state = state.copy(phase = Phase.LISTENING, partial = "", notice = null)
-        listener.start()
+        mic.acquire {
+            if (generation == listenGeneration && state.phase == Phase.LISTENING) listener.start()
+        }
+    }
+
+    private fun cancelListening() {
+        listenGeneration++
+        listener.cancel()
     }
 
     private fun onHeard(text: String) {
         if (state.phase != Phase.LISTENING) return
-        if (heardFor != Heard.QUESTION) {
+        if (heardFor != Listen.QUESTION) {
             onHeardWhileWaiting(text.trim())
             return
         }
@@ -174,27 +231,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val turn = Turn(id = UUID.randomUUID().toString(), question = question)
-        state = state.copy(phase = Phase.THINKING, partial = "", turns = state.turns + turn)
         waiting = true
+        state = state.copy(phase = Phase.THINKING, partial = "", turns = state.turns + turn)
 
-        viewModelScope.launch {
+        scope.launch {
             val result = client.ask(settings.host, settings.port, token, question, id = turn.id) { approval ->
-                viewModelScope.launch { onApproval(approval) }
+                scope.launch { onApproval(approval) }
             }
             waiting = false
             listenAfterSpeech = false
-            if (state.phase == Phase.LISTENING) listener.cancel()
+            if (state.phase == Phase.LISTENING) cancelListening()
             when (result) {
                 is AskResult.Answer -> {
                     update(turn.id) { it.copy(answer = result.text) }
                     result.target?.let { settings.lastTarget = it }
                     state = state.copy(phase = Phase.SPEAKING, target = result.target ?: state.target)
                     speaker.speak(result.text)
+                    if (!visible) Notices.reply(app, result.target ?: "Claude", result.text)
                 }
                 is AskResult.Failed -> {
                     val spoken = spokenFailure(result.kind)
                     update(turn.id) { it.copy(error = "$spoken (${result.detail})") }
                     say(spoken)
+                    if (!visible) Notices.reply(app, "Voice Bridge", spoken)
                 }
             }
         }
@@ -205,7 +264,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!waiting) return
         state = state.copy(turns = state.turns + Turn(id = approval.approvalId, question = null, answer = approval.text))
         answerRetries = 0
-        if (state.phase == Phase.LISTENING) listener.cancel()
+        if (state.phase == Phase.LISTENING) cancelListening()
         listenAfterSpeech = true
         say(approval.text)
     }
@@ -219,7 +278,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val token = settings.token() ?: return
         val turn = Turn(id = UUID.randomUUID().toString(), question = said)
         state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, partial = "", turns = state.turns + turn)
-        viewModelScope.launch {
+        scope.launch {
             when (val r = client.ask(settings.host, settings.port, token, said, id = turn.id)) {
                 is AskResult.Answer -> {
                     update(turn.id) { it.copy(answer = r.text) }
@@ -265,7 +324,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         checking = true
-        viewModelScope.launch {
+        scope.launch {
             val result = client.check(settings.host, settings.port, token)
             checking = false
             val message = spokenCheck(result)
@@ -284,11 +343,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         speaker.setRate(rate)
     }
 
+    fun chooseEarbudMic(on: Boolean) {
+        settings.earbudMic = on
+    }
+
     fun previewVoice() = say("This is how Claude's replies will sound.")
 
     fun stopSpeaking() {
         speaker.stop()
-        if (state.phase == Phase.SPEAKING) state = state.copy(phase = Phase.IDLE)
+        if (state.phase == Phase.SPEAKING) state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE)
     }
 
     fun clearNotice() {
@@ -299,8 +362,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(notice = "Voice Bridge needs the microphone to hear you.")
     }
 
-    override fun onCleared() {
-        listener.destroy()
-        speaker.shutdown()
+    companion object {
+        @Volatile private var instance: Conversation? = null
+
+        fun get(app: Application): Conversation =
+            instance ?: synchronized(this) { instance ?: Conversation(app).also { instance = it } }
     }
 }

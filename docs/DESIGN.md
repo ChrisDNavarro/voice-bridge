@@ -156,7 +156,7 @@ The goal: anything Claude is doing on the PC can be reached from the phone, and 
 
 ### Later
 
-- **Know when work finishes.** Once Claude can act (M4), a long task that finishes while Chris is away sends a phone notification, using the M5 background service.
+- **Know when work finishes (built in M5).** A reply that lands while the app isn't on screen is also posted as a phone notification.
 - **General chat (built in M3).** The bridge's "Bridge, back to chat" path keeps its own chat history on the PC, under `%APPDATA%\voice-bridge\chat`. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
 
 ## Spoken approvals (M4 design, Dec 16, 2026)
@@ -190,6 +190,34 @@ A throwaway folder had a `.claude/settings.local.json` that allowed `Edit`, `Wri
 - **Unchanged:**
   - General chat and recaps stay read-only.
   - The live-session policy from M3 still applies before every turn.
+
+## Hands-free (M5 design, Dec 16, 2026)
+
+M2–M4 need the phone in hand: unlock, open the app, tap. In M5, Chris starts a question from the earbuds with the phone locked in his pocket.
+
+### What the phone showed (Pixel 9 Pro, Android 17)
+
+- Google holds the assistant role. The earbuds' voice-assistant gesture is Bluetooth voice recognition, which Android sends as `VOICE_COMMAND`. Google's hands-free activity is the only app that handles it.
+- A `VOICE_COMMAND` sent to Voice Bridge while the phone was locked with the screen off opened the talk screen over the lock screen and turned the screen on. The microphone foreground service started, the recognizer listened, "I didn't catch that" was spoken, and the service stopped when the conversation went idle.
+
+### Design
+
+- **Triggers.** The app handles three actions, all of which mean "I want to talk":
+  - `ASSIST`: being able to handle it makes Voice Bridge eligible as the default digital assistant (assistant gesture, long-press power).
+  - `VOICE_COMMAND`: the earbud gesture.
+  - `VOICE_SEARCH_HANDS_FREE`: a headset button long-press while locked.
+
+  The assistant role can't be requested from the app. Chris chooses it in the system settings, and the Settings screen links there. Once another app handles `VOICE_COMMAND`, Android asks the first time which app to use, and Chris picks Voice Bridge, "Always".
+- **Over the lock screen.** A trigger shows the talk screen over the lock screen and turns the screen on. When the screen goes off, the normal lock screen comes back. Settings need an unlock, because the host and token decide where questions go.
+- **One conversation per app, not per screen.** The conversation (listening, the bridge, speech) moved out of the screen's view model into a process-wide object. While a turn is in progress, a microphone-type foreground service keeps the app able to hear, wait and speak with the screen off. A partial wake lock is held for at most 35 minutes. The service starts with the turn, while the app is on screen, as Android 14+ requires for microphone services. It stops when the conversation goes idle, so there is no permanent notification.
+- **Earbud microphone.** Android records from Bluetooth earbuds only over the call link (SCO, or LE Audio). While listening, the earbuds are made the communication device. Afterwards they're released, so replies play over the normal high-quality link and music resumes while Claude works. It needs Android 12+, and a setting turns it off.
+- **Finished work.** A reply that arrives while the app isn't on screen is spoken and also posted as a notification.
+
+### Open questions (test on the phone)
+
+- Whether the earbuds' mic is really what the recognizer hears while the earbuds are the communication device. Fallback: the `BluetoothHeadset` voice-recognition API, which needs the Nearby devices permission.
+- Whether the headset-started voice recognition, which Voice Bridge doesn't answer through the Bluetooth API, makes the earbuds beep or cut audio.
+- **Risk:** anyone holding the locked phone can trigger Voice Bridge and approve an action. It's the same exposure as an assistant that runs on the lock screen. If it matters, the fix is a setting that requires an unlock for approvals.
 
 ## Networking and security
 
