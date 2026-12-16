@@ -2,7 +2,7 @@
 
 A WebSocket server on this PC. It accepts a text message and returns Claude's reply. Since M3 each message goes to the **active target**: a general chat, or any Claude Code session on this PC. Messages that start with "Bridge" are commands that switch targets, list sessions, catch up, and so on.
 
-Claude runs in **plan mode** (read-only). `git push` and common deploy commands are blocked as well. `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` are removed from the environment Claude runs in, so usage always comes from the Claude plan's Agent SDK credit.
+Since M4, Claude Code sessions can edit files and run commands, but **every action is approved by voice first** (see "Spoken approvals"). General chat and recaps stay read-only. Push and deploy commands are always refused. `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` are removed from the environment Claude runs in, so usage always comes from the Claude plan's Agent SDK credit.
 
 ## Setup
 
@@ -115,6 +115,35 @@ Matching ignores case and punctuation and allows small mishearings. Below a fixe
 
 **General chat** runs in `%APPDATA%\voice-bridge\chat`. Its only tool is web search, so it can't touch your files. Recaps run with no tools and are not saved as sessions.
 
+## Spoken approvals (M4)
+
+Session turns run in `permissionMode: "default"` with a `canUseTool` callback. A `PreToolUse` hook (`src/guard.ts`) sees every tool call first:
+
+| Tool call | What happens |
+| --- | --- |
+| Read-only (Read, Grep, Glob, web search, …) | Normal rules: reads inside the project just run. |
+| A shell command that pushes, publishes, or deploys, anywhere in the command (`cd x; git push`, `git -C dir push`, `npm publish`, `firebase deploy`, …), in any shell tool | **Refused**, without asking. |
+| Anything pointing under a `denyDirs` folder | **Refused**, without asking. |
+| Everything else (edits, writes, commands, agents, MCP tools) | **Asked out loud**, even if a settings file allows it. |
+
+The question is one sentence, such as "Claude wants to edit physics.ts, changing 3 lines. Approve or deny?" Questions are asked one at a time. The answer is an ordinary `ask`:
+
+- **"approve"** (or yes, go ahead): it runs.
+- **"deny"** (or no, skip): Claude is told you said no, and not to retry.
+- **"approve all"**: the rest of this request runs without asking. The next request asks again.
+- **"Bridge, stop"**: denies, and stops the whole request.
+- Anything else gets "Say approve or deny" back.
+- **No answer in 60 seconds counts as deny.**
+
+Time spent waiting for an answer doesn't count toward `requestTimeoutMs`. Each question and its outcome go in the log.
+
+From the PC, answer with a second test client while the first one waits:
+
+```powershell
+npm run client -- "Add a TODO comment to the top of README.md"   # prints "Approval needed: ..."
+npm run client -- approve                                         # from a second terminal
+```
+
 ## Protocol
 
 Connect to `ws://<host>:<port>` with the header `Authorization: Bearer <token>`. A missing or wrong token gets **HTTP 401** and the connection is closed before a WebSocket opens. The token is compared in constant time.
@@ -125,6 +154,7 @@ Frames are JSON text, one message per frame, 64 KB max.
 | --- | --- |
 | client → server | `{ "type": "ask", "id": "<client id>", "text": "<message>", "spoken": true }`. `spoken` is optional. |
 | server → client | `{ "type": "reply", "id": "<same id>", "text": "<reply>", "sessionId": "<id>", "durationMs": 1234, "target": { "kind": "session", "display": "byte battle · physics" } }` |
+| server → client | `{ "type": "approval", "id": "<the running ask's id>", "approvalId": "<id>", "text": "Claude wants to … Approve or deny?", "timeoutMs": 60000 }`, sent to every connected client (M4). |
 | server → client | `{ "type": "error", "id": "<same id or null>", "message": "<what went wrong>" }` |
 
 `target` (added in M3) is where the next question goes. `kind` is `chat`, `session`, or `newSession`. `display` is the text the app shows, such as "Chat". Older clients ignore it. `sessionId` is the session that answered, or `""` for a command.
@@ -135,7 +165,7 @@ Limits: `id` 1 to 128 characters, `text` 1 to 20,000 characters. Malformed frame
 
 ### One request at a time: busy, no queue
 
-Only one `ask` runs at a time. An `ask` that arrives while another is still running, from any connection, is **rejected right away** with `{ "type": "error", "id": "<its id>", "message": "Busy: ..." }`. Nothing is queued. Resend after the reply arrives. The one exception is "Bridge, stop", which aborts the running call.
+Only one `ask` runs at a time. An `ask` that arrives while another is still running, from any connection, is **rejected right away** with `{ "type": "error", "id": "<its id>", "message": "Busy: ..." }`. Nothing is queued. Resend after the reply arrives. There are two exceptions. "Bridge, stop" aborts the running call. While an approval is waiting, any other text is taken as the answer, and the reply confirms it ("Approved.", "Denied."). Older clients ignore `approval` frames, so their requests are denied after 60 seconds.
 
 The server pings every 30 s and drops connections that stop answering.
 
@@ -196,8 +226,10 @@ src/config.ts     load and validate config (refuses 0.0.0.0, short tokens, ...)
 src/auth.ts       Bearer header parsing and constant-time token check
 src/protocol.ts   message validation and reply/error frames
 src/busy.ts       one-at-a-time session lock
-src/claude.ts     Agent SDK query(): resume/fork + cwd + plan mode, blocked tools, clean env, abort
+src/claude.ts     Agent SDK query(): resume/fork + cwd, plan mode or (M4) acting with approvals, blocked tools, clean env, abort
+src/guard.ts      M4: what may run (push/deploy and denyDirs refused), spoken descriptions, answer parsing
+src/approvals.ts  M4: one approval question at a time, 60 s timeout, approve all
 src/log.ts        one-line-per-request file log
 scripts/          client.ts, gen-token.ts, install-startup.ps1, uninstall-startup.ps1
-test/             node:test tests: config, auth, protocol, names, commands, registry, live check, router
+test/             node:test tests: config, auth, protocol, names, commands, registry, live check, router, guard, approvals
 ```

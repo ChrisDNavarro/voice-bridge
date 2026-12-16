@@ -2,6 +2,7 @@
 //   client -> server: { type: "ask", id, text, spoken? }
 //   server -> client: { type: "reply", id, text, sessionId, durationMs, target? }
 //                     { type: "error", id | null, message }
+//                     { type: "approval", id, approvalId, text, timeoutMs }   (M4)
 
 import type { TargetView } from "./router.js";
 
@@ -25,6 +26,16 @@ export interface ReplyMessage {
   durationMs: number;
   /** Where the next question goes (M3). Older clients ignore it. */
   target?: TargetView;
+}
+
+/** M4: Claude wants to act; speak [text] and send the answer as an ordinary ask. */
+export interface ApprovalMessage {
+  type: "approval";
+  /** The ask whose run is waiting. */
+  id: string;
+  approvalId: string;
+  text: string;
+  timeoutMs: number;
 }
 
 export interface ErrorMessage {
@@ -92,5 +103,10 @@ export function replyFrame(id: string, text: string, sessionId: string, duration
 
 export function errorFrame(id: string | null, message: string): string {
   const msg: ErrorMessage = { type: "error", id, message };
+  return JSON.stringify(msg);
+}
+
+export function approvalFrame(id: string, approvalId: string, text: string, timeoutMs: number): string {
+  const msg: ApprovalMessage = { type: "approval", id, approvalId, text, timeoutMs };
   return JSON.stringify(msg);
 }

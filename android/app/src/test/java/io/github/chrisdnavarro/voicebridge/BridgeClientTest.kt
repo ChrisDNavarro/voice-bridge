@@ -74,6 +74,20 @@ class BridgeClientTest {
     }
 
     @Test
+    fun deliversApprovalsWhileWaitingThenTheAnswer() {
+        bridge { ws, _ ->
+            ws.send("""{"type":"approval","id":"q1","approvalId":"a1","text":"Claude wants to edit x.ts. Approve or deny?","timeoutMs":60000}""")
+            ws.send("""{"type":"reply","id":"q1","text":"done","sessionId":"s","durationMs":1}""")
+        }
+        val seen = mutableListOf<String>()
+        val r = runBlocking {
+            client().ask(server.hostName, server.port, token, "hello", id = "q1") { seen += it.approvalId }
+        }
+        assertEquals(listOf("a1"), seen)
+        assertEquals("done", (r as AskResult.Answer).text)
+    }
+
+    @Test
     fun ignoresRepliesForOtherIds() {
         bridge { ws, _ ->
             ws.send("""{"type":"reply","id":"someone-else","text":"wrong","sessionId":"s","durationMs":1}""")

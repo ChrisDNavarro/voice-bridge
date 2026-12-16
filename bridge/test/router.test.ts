@@ -323,6 +323,34 @@ describe("Router: other commands", () => {
   });
 });
 
+describe("Router: who may act (M4)", () => {
+  it("session turns may act; chat and recaps stay read-only", async () => {
+    const f = setup();
+    await f.router.handle("hello", true);
+    await f.router.handle("Bridge, switch to voice bridge", true);
+    await f.router.handle("fix the bug", true);
+    f.messages.set("vb-1", [{ role: "user", text: "x" }]);
+    await f.router.handle("Bridge, what happened here?", true);
+    await f.router.handle("Bridge, new session in garden app", true);
+    await f.router.handle("add frost warnings", true);
+    assert.deepEqual(
+      f.runs.map((r) => r.canAct === true),
+      [false, true, false, true],
+    );
+  });
+
+  it("a branched session may act", async () => {
+    const f = setup();
+    f.open.add("vb-1");
+    await f.router.handle("Bridge, switch to voice bridge", true);
+    f.open.clear();
+    await f.router.handle("branch it", true);
+    await f.router.handle("fix it", true);
+    assert.equal(f.runs.at(-1)!.canAct, true);
+    assert.equal(f.runs.at(-1)!.resume, "fork-of-vb-1");
+  });
+});
+
 describe("initialState", () => {
   it("prefers saved state, then the configured session, then chat", () => {
     const saved: PersistedState = { target: { kind: "chat" }, chatSessionId: "c1" };

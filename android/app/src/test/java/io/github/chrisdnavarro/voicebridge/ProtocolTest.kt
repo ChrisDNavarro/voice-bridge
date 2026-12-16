@@ -38,6 +38,15 @@ class ProtocolTest {
     }
 
     @Test
+    fun parsesApproval() {
+        val m = Protocol.parse(
+            """{"type":"approval","id":"q1","approvalId":"a1","text":"Claude wants to edit x.ts. Approve or deny?","timeoutMs":60000}""",
+        )
+        assertEquals(ServerMessage.Approval("q1", "a1", "Claude wants to edit x.ts. Approve or deny?", 60_000), m)
+        assertEquals(ServerMessage.Unknown("""{"type":"approval","id":"q1"}"""), Protocol.parse("""{"type":"approval","id":"q1"}"""))
+    }
+
+    @Test
     fun parsesErrorWithAndWithoutId() {
         assertEquals(ServerMessage.Error("a", "Busy: wait"), Protocol.parse("""{"type":"error","id":"a","message":"Busy: wait"}"""))
         assertEquals(ServerMessage.Error(null, "bad"), Protocol.parse("""{"type":"error","id":null,"message":"bad"}"""))

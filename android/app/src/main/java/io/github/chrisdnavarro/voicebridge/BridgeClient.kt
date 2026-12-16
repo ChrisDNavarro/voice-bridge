@@ -30,7 +30,9 @@ enum class ConnectionCheck { OK, NOT_ALLOWED, TOKEN_REJECTED, UNREACHABLE }
  */
 class BridgeClient(
     private val http: OkHttpClient = defaultHttpClient(),
-    private val answerTimeoutMs: Long = 6 * 60_000L,
+    // Long: with spoken approvals (M4) Claude can work for a while. The bridge
+    // has its own timeout and always answers; this is only a safety net.
+    private val answerTimeoutMs: Long = 30 * 60_000L,
     private val checkTimeoutMs: Long = 10_000L,
     private val allowHost: (String) -> Boolean = TailscaleHost::isAllowed,
 ) {
@@ -40,6 +42,7 @@ class BridgeClient(
         token: String,
         text: String,
         id: String = UUID.randomUUID().toString(),
+        onApproval: (ServerMessage.Approval) -> Unit = {},
     ): AskResult {
         if (!allowHost(host)) return AskResult.Failed(FailureKind.NOT_ALLOWED, "Not a Tailscale address: $host")
 
@@ -67,6 +70,7 @@ class BridgeClient(
                                 val kind = if (msg.message.startsWith("Busy")) FailureKind.BUSY else FailureKind.BRIDGE_ERROR
                                 finish(AskResult.Failed(kind, msg.message), webSocket)
                             }
+                            is ServerMessage.Approval -> if (!done.get()) onApproval(msg)
                             is ServerMessage.Unknown -> Unit
                         }
                     }

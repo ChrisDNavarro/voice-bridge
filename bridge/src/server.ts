@@ -10,6 +10,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { isAuthorized } from "./auth.js";
 import { SessionLock } from "./busy.js";
+import { ApprovalDesk } from "./approvals.js";
 import { runClaude, StoppedError } from "./claude.js";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import { parseCommand } from "./commands.js";
 import { appDataDir, ConfigError, loadConfig, type BridgeConfig } from "./config.js";
 import { LiveSessions } from "./live.js";
 import { Logger } from "./log.js";
-import { errorFrame, parseClientMessage, replyFrame } from "./protocol.js";
+import { approvalFrame, errorFrame, parseClientMessage, replyFrame } from "./protocol.js";
 import { loadOverrides, SessionRegistry } from "./registry.js";
 import { initialState, Router } from "./router.js";
 import * as sdk from "./sdk.js";
@@ -36,7 +37,7 @@ function send(ws: WebSocket, frame: string): void {
 }
 
 /** The router with real dependencies: the Agent SDK and files under %APPDATA%\voice-bridge. */
-export function createRouter(config: BridgeConfig, log: Logger): Router {
+export function createRouter(config: BridgeConfig, log: Logger, desk: ApprovalDesk): Router {
   const home = appDataDir();
   const chatDir = path.join(home, "chat");
   mkdirSync(chatDir, { recursive: true });
@@ -55,7 +56,7 @@ export function createRouter(config: BridgeConfig, log: Logger): Router {
       registry,
       live: new LiveSessions(),
       lastModified: sdk.sessionLastModified,
-      run: runClaude,
+      run: (opts) => runClaude(opts, { desk, denyDirs: config.denyDirs }),
       readMessages: sdk.readTranscript,
       rename: sdk.rename,
       fork: sdk.fork,
@@ -75,15 +76,26 @@ export function createRouter(config: BridgeConfig, log: Logger): Router {
   );
 }
 
-export function startServer(config: BridgeConfig, log: Logger, router: Router = createRouter(config, log)): { close: () => Promise<void> } {
+export function startServer(config: BridgeConfig, log: Logger): { close: () => Promise<void> } {
   const lock = new SessionLock();
+  /** The ask whose Claude run is in progress (approval frames point at it). */
+  let runningAskId = "";
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
+  const desk = new ApprovalDesk({
+    onRequest: (req) => {
+      log.event(`approval asked ${req.approvalId} for ${runningAskId}: ${req.text}`);
+      const frame = approvalFrame(runningAskId, req.approvalId, req.text, req.timeoutMs);
+      for (const client of wss.clients) send(client, frame);
+    },
+    onDecision: (req, decision) => log.event(`approval ${req.approvalId}: ${decision}`),
+  });
+  const router = createRouter(config, log, desk);
   const alive = new WeakMap<WebSocket, boolean>();
 
   const http = createServer((_req, res) => {
     res.writeHead(426, { "Content-Type": "text/plain" });
     res.end("WebSocket only.\n");
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
   http.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const remote = `${req.socket.remoteAddress ?? "?"}:${req.socket.remotePort ?? "?"}`;
@@ -114,7 +126,15 @@ export function startServer(config: BridgeConfig, log: Logger, router: Router = 
 
       const { id, text, spoken } = parsed.message;
       if (lock.busy) {
-        // "Bridge, stop" is the one thing that works while a call is running.
+        // While a call runs: "Bridge, stop" aborts it, and anything else
+        // answers a pending approval ("approve", "deny", "approve all").
+        const pending = desk.pending;
+        if (pending && parseCommand(text) === null) {
+          const said = desk.answer(text) ?? "Nothing is waiting for an answer.";
+          log.request({ id, durationMs: 0, ok: true, text });
+          send(ws, replyFrame(id, said, "", 0, router.current));
+          return;
+        }
         if (parseCommand(text)?.kind === "stop") {
           const stopped = router.stop();
           log.request({ id, durationMs: 0, ok: true, text });
@@ -122,13 +142,16 @@ export function startServer(config: BridgeConfig, log: Logger, router: Router = 
           return;
         }
         log.request({ id, durationMs: 0, ok: false, error: "busy", text });
-        send(ws, errorFrame(id, "Busy: still answering the previous message. Say Bridge, stop to cancel it."));
+        send(ws, errorFrame(id, "Busy: Claude is still working on the previous message. Say Bridge, stop to cancel it."));
         return;
       }
 
       const started = Date.now();
       void lock
-        .tryRun(() => router.handle(text, spoken))
+        .tryRun(() => {
+          runningAskId = id;
+          return router.handle(text, spoken);
+        })
         .then((outcome) => {
           const durationMs = Date.now() - started;
           if (!outcome.started) {

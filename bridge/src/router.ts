@@ -416,7 +416,7 @@ export class Router {
     if (this.denied(t.projectDir)) return this.say("That project isn't available.");
 
     if (t.kind === "newSession") {
-      const r = await this.guarded({ prompt, cwd: t.projectDir, timeoutMs: this.deps.timeoutMs });
+      const r = await this.guarded({ prompt, cwd: t.projectDir, timeoutMs: this.deps.timeoutMs, canAct: true });
       const label = labelFromTitle(text);
       await this.deps.rename(r.sessionId, `voice ${label}`, t.projectDir).catch(() => undefined);
       this.deps.live.noteBridgeWrite(r.sessionId);
@@ -445,7 +445,7 @@ export class Router {
 
   private async askSession(id: string, dir: string, text: string, spoken: boolean): Promise<RouterReply> {
     try {
-      const r = await this.guarded({ prompt: buildPrompt(text, spoken), cwd: dir, resume: id, timeoutMs: this.deps.timeoutMs });
+      const r = await this.guarded({ prompt: buildPrompt(text, spoken), cwd: dir, resume: id, timeoutMs: this.deps.timeoutMs, canAct: true });
       return this.say(r.text, r.sessionId);
     } finally {
       this.deps.live.noteBridgeWrite(id);

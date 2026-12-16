@@ -1,30 +1,36 @@
-// Sends one message to the configured Claude Code session via the Agent SDK.
+// Runs one Claude turn through the Agent SDK: resume or start a session, in
+// plan mode, or (M4) able to act with every action approved by voice.
 
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
+import type { ApprovalDesk } from "./approvals.js";
+import { describeAction, guardTool } from "./guard.js";
+
+const SHELL_BLOCKS = [
+  "git push:*",
+  "git push",
+  "npm publish:*",
+  "pnpm publish:*",
+  "yarn publish:*",
+  "gh release:*",
+  "vercel:*",
+  "netlify deploy:*",
+  "firebase deploy:*",
+  "wrangler deploy:*",
+  "wrangler publish:*",
+  "fly deploy:*",
+  "flyctl deploy:*",
+  "az webapp deploy:*",
+  "gcloud app deploy:*",
+  "kubectl apply:*",
+  "terraform apply:*",
+];
 
 /**
- * Defense in depth: plan mode is already read-only, but the bridge must never
- * push or deploy (CLAUDE.md rule 7), so these stay blocked in every mode.
+ * The bridge must never push or deploy (CLAUDE.md rule 7). These rules block
+ * the plain forms in both shell tools (Claude's shell on Windows is PowerShell).
+ * The PreToolUse guard (guard.ts) also catches them anywhere in a command.
  */
-export const BLOCKED_TOOLS: readonly string[] = [
-  "Bash(git push:*)",
-  "Bash(git push)",
-  "Bash(npm publish:*)",
-  "Bash(pnpm publish:*)",
-  "Bash(yarn publish:*)",
-  "Bash(gh release:*)",
-  "Bash(vercel:*)",
-  "Bash(netlify deploy:*)",
-  "Bash(firebase deploy:*)",
-  "Bash(wrangler deploy:*)",
-  "Bash(wrangler publish:*)",
-  "Bash(fly deploy:*)",
-  "Bash(flyctl deploy:*)",
-  "Bash(az webapp deploy:*)",
-  "Bash(gcloud app deploy:*)",
-  "Bash(kubectl apply:*)",
-  "Bash(terraform apply:*)",
-];
+export const BLOCKED_TOOLS: readonly string[] = SHELL_BLOCKS.flatMap((p) => [`Bash(${p})`, `PowerShell(${p})`]);
 
 /** Variables that would move billing off the Claude plan (CLAUDE.md rule 2). */
 const STRIPPED_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
@@ -51,6 +57,14 @@ export interface RunOptions {
   timeoutMs: number;
   /** Aborts the call ("Bridge, stop"). */
   signal?: AbortSignal;
+  /** M4: let Claude act, with every action approved by voice. Default: plan mode. */
+  canAct?: boolean;
+}
+
+/** What a run needs in order to act (only used with canAct). */
+export interface ActContext {
+  desk: ApprovalDesk;
+  denyDirs: readonly string[];
 }
 
 export interface RunResult {
@@ -65,13 +79,56 @@ export class StoppedError extends Error {
   }
 }
 
-export async function runClaude(opts: RunOptions): Promise<RunResult> {
+export async function runClaude(opts: RunOptions, act?: ActContext): Promise<RunResult> {
   const abortController = new AbortController();
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    abortController.abort();
-  }, opts.timeoutMs);
+  // The timeout clock pauses while Chris is being asked to approve something.
+  let remaining = opts.timeoutMs;
+  let startedAt = Date.now();
+  let timer: NodeJS.Timeout | undefined;
+  const startClock = () => {
+    startedAt = Date.now();
+    timer = setTimeout(() => {
+      timedOut = true;
+      abortController.abort();
+    }, remaining);
+  };
+  const pauseClock = () => {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    remaining = Math.max(1_000, remaining - (Date.now() - startedAt));
+  };
+  startClock();
+
+  const acting = opts.canAct === true && act !== undefined;
+  const approvals = acting ? act.desk.run(abortController.signal) : undefined;
+  const guard: HookCallback = async (input) => {
+    const i = input as { tool_name?: string; tool_input?: unknown };
+    const toolInput = (typeof i.tool_input === "object" && i.tool_input !== null ? i.tool_input : {}) as Record<string, unknown>;
+    const d = guardTool(i.tool_name ?? "", toolInput, opts.cwd, act?.denyDirs ?? []);
+    if (d.kind === "none") return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: d.kind,
+        permissionDecisionReason: d.kind === "deny" ? d.reason : "Voice Bridge asks Chris before every change.",
+      },
+    };
+  };
+  const canUseTool: CanUseTool = async (toolName, input) => {
+    pauseClock();
+    try {
+      const decision = await approvals!.ask(describeAction(toolName, input));
+      if (decision === "allow") return { behavior: "allow", updatedInput: input };
+      if (decision === "stopped") return { behavior: "deny", message: "Chris stopped this request.", interrupt: true };
+      return {
+        behavior: "deny",
+        message: decision === "timeout" ? "Chris didn't answer, so this was not done. Don't retry it." : "Chris denied this. Don't retry it; carry on without it or explain what's blocked.",
+      };
+    } finally {
+      if (!abortController.signal.aborted) startClock();
+    }
+  };
   const onStop = () => abortController.abort();
   opts.signal?.addEventListener("abort", onStop, { once: true });
   if (opts.signal?.aborted) abortController.abort();
@@ -86,7 +143,9 @@ export async function runClaude(opts: RunOptions): Promise<RunResult> {
         ...(opts.resume && opts.fork ? { forkSession: true } : {}),
         ...(opts.tools ? { tools: opts.tools } : {}),
         ...(opts.persist === false ? { persistSession: false } : {}),
-        permissionMode: "plan", // read-only until spoken approvals (M4)
+        ...(acting
+          ? { permissionMode: "default" as const, canUseTool, hooks: { PreToolUse: [{ hooks: [guard] }] } }
+          : { permissionMode: "plan" as const }),
         disallowedTools: [...BLOCKED_TOOLS],
         env: childEnv(),
         abortController,
@@ -109,7 +168,7 @@ export async function runClaude(opts: RunOptions): Promise<RunResult> {
     }
     throw err;
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     opts.signal?.removeEventListener("abort", onStop);
   }
 }

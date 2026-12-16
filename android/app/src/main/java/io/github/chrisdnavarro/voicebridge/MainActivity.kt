@@ -198,7 +198,7 @@ fun TalkScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             val caption = when (state.phase) {
                 Phase.IDLE -> "Tap to talk"
                 Phase.LISTENING -> state.partial.ifEmpty { "Listening…" }
-                Phase.THINKING -> "Waiting for Claude…"
+                Phase.THINKING -> "Claude is working · tap to talk"
                 Phase.SPEAKING -> "Speaking · tap to stop"
             }
             Text(
@@ -223,16 +223,18 @@ fun TalkScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
 @Composable
 private fun TurnView(turn: Turn) {
     Column(Modifier.fillMaxWidth()) {
-        Text(
-            turn.question,
-            modifier = Modifier
-                .align(Alignment.End)
-                .widthIn(max = 300.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-        Spacer(Modifier.height(6.dp))
+        if (turn.question != null) {
+            Text(
+                turn.question,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .widthIn(max = 300.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
         when {
             turn.answer != null -> Text(turn.answer, modifier = Modifier.padding(end = 24.dp))
             turn.error != null -> Text(turn.error, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 24.dp))

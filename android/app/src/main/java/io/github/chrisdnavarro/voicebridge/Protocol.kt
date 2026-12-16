@@ -14,6 +14,8 @@ sealed interface ServerMessage {
         val target: String? = null,
     ) : ServerMessage
     data class Error(val id: String?, val message: String) : ServerMessage
+    /** M4: Claude wants to act. Speak [text], then send the spoken answer as an ordinary ask. */
+    data class Approval(val id: String, val approvalId: String, val text: String, val timeoutMs: Long) : ServerMessage
     data class Unknown(val raw: String) : ServerMessage
 }
 
@@ -48,6 +50,16 @@ object Protocol {
                         target = obj.optJSONObject("target")?.optString("display")?.takeIf { it.isNotBlank() },
                     )
                 }
+            }
+            "approval" -> {
+                val text = obj.optString("text")
+                if (text.isBlank()) ServerMessage.Unknown(raw)
+                else ServerMessage.Approval(
+                    id = obj.optString("id"),
+                    approvalId = obj.optString("approvalId"),
+                    text = text,
+                    timeoutMs = obj.optLong("timeoutMs", 60_000L),
+                )
             }
             "error" -> ServerMessage.Error(
                 id = if (obj.isNull("id")) null else obj.optString("id"),

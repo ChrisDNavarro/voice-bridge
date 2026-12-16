@@ -5,6 +5,10 @@
 //   npm run client -- --host 100.x.y.z --port 8765 "Hello"
 //   npm run client -- --spoken "Hello"   (ask for a short, speakable answer)
 //
+// Approvals (M4): when Claude wants to act, the bridge sends an "approval"
+// frame, which this client prints. Answer from a second terminal while the
+// first one waits:  npm run client -- approve   (or deny, or "approve all")
+//
 // Token: taken from the VOICE_BRIDGE_TOKEN environment variable, otherwise from
 // the local bridge config (%APPDATA%\voice-bridge\config.json). It is never
 // accepted on the command line, so it stays out of shell history.
@@ -103,6 +107,11 @@ ws.on("message", (data) => {
     msg = JSON.parse(data.toString()) as Record<string, unknown>;
   } catch {
     console.error("Bridge sent something that is not JSON.");
+    return;
+  }
+  if (msg["type"] === "approval") {
+    console.log(`\nApproval needed (${Math.round(Number(msg["timeoutMs"]) / 1000)}s): ${String(msg["text"])}`);
+    console.log('Answer from another terminal: npm run client -- approve   (or deny, or "approve all")');
     return;
   }
   if (msg["id"] !== id && msg["id"] !== null) return;
