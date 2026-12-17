@@ -214,6 +214,7 @@ M2–M4 need the phone in hand: unlock, open the app, tap. In M5, Chris starts a
 - **Finished work.** A reply that arrives while the app isn't on screen is spoken and also posted as a notification.
 
 - **Claude app hand-off.** claude.ai chats can't be reached from the bridge, because there is no API for them. So "Bridge, open Claude" is handled on the phone: it opens the Claude app's assistant screen if it has one, otherwise the app. That conversation is saved in the Claude app as usual. The earbud gesture brings Voice Bridge back. Claude Code work started before the hand-off keeps going, and its reply and approvals are still spoken.
+  - **Tried on the phone (Dec 17):** the Claude app accepts `ASSIST` and `VOICE_ASSIST` from another app, but while it isn't the default assistant, both just open its main screen where it was last. Its headset voice entry (`VOICE_COMMAND`) is turned off in that case. So the hand-off opens the Claude app, and Chris taps its mic. No supported way exists to open its voice mode directly.
 - **Saved history.** The phone's conversation (last 100 turns) is saved in app storage, so switching apps, or Android closing Voice Bridge, doesn't lose it. The bridge already remembers the active session in `state.json`.
 
 ### Open questions (test on the phone)
