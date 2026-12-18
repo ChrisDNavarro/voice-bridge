@@ -33,7 +33,7 @@ class TurnStore(private val file: File) {
     companion object {
         const val MAX_TURNS = 100
         /** Shown for a question whose reply never arrived because the app was closed. */
-        const val INTERRUPTED = "No reply arrived here (the app was closed). Say \"Bridge, repeat\" to hear it."
+        const val INTERRUPTED = "No reply arrived here (the app was closed). Say \"Waldo, repeat\" to hear it."
 
         fun encode(turns: List<Turn>): String {
             val array = JSONArray()

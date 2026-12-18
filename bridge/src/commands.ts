@@ -1,6 +1,7 @@
-// "Bridge, ..." voice commands. A message is a command when its first word is
-// "bridge" (the recognizer may add punctuation or capitals). Everything else
-// is a question for the active target.
+// "Waldo, ..." voice commands. A message is a command when its first word is
+// the command word: "Waldo", or the original "Bridge", which still works (the
+// recognizer may add punctuation, capitals, or a "hey" in front). Everything
+// else is a question for the active target.
 
 import { normalize } from "./names.js";
 
@@ -18,14 +19,23 @@ export type Command =
   | { kind: "help" }
   | { kind: "unknown"; text: string };
 
-/** Words the recognizer produces for "Bridge" at the start of a sentence. */
-const WAKE = new Set(["bridge", "bridges", "bridget"]);
+/** The command word, as spoken to Chris ("Say Waldo, list sessions"). */
+export const WAKE_WORD = "Waldo";
+
+/** Words the recognizer produces for "Waldo" (and the old "Bridge") at the start of a sentence. */
+const WAKE = new Set(["waldo", "waldos", "bridge", "bridges", "bridget"]);
+/** Two-word mishearings of "Waldo". */
+const WAKE_PAIRS = new Set(["wall do", "wal do", "wall doe"]);
 
 /** Returns the command, or null when the message is not a command. */
 export function parseCommand(message: string): Command | null {
-  const words = normalize(message).split(" ").filter(Boolean);
-  if (words.length === 0 || !WAKE.has(words[0]!)) return null;
-  const rest = words.slice(1).join(" ");
+  let words = normalize(message).split(" ").filter(Boolean);
+  if (words.length > 1 && (words[0] === "hey" || words[0] === "ok" || words[0] === "okay")) words = words.slice(1);
+  let start: number;
+  if (words.length > 0 && WAKE.has(words[0]!)) start = 1;
+  else if (words.length > 1 && WAKE_PAIRS.has(`${words[0]} ${words[1]}`)) start = 2;
+  else return null;
+  const rest = words.slice(start).join(" ");
 
   const after = (...prefixes: string[]): string | null => {
     for (const p of prefixes) {
@@ -65,5 +75,5 @@ export function parseCommand(message: string): Command | null {
 }
 
 export const HELP_TEXT =
-  "Say Bridge, then: switch to a project, list sessions, where am I, what happened here, " +
+  `Say ${WAKE_WORD}, then: switch to a project, list sessions, where am I, what happened here, ` +
   "name this session, new session in a project, back to chat, new chat, repeat, or stop.";

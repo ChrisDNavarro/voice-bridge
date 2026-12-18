@@ -54,4 +54,14 @@ describe("parseCommand", () => {
   it("reports unknown commands", () => {
     assert.deepEqual(parseCommand("Bridge, make me a sandwich"), { kind: "unknown", text: "make me a sandwich" });
   });
+
+  it("answers to Waldo, its mishearings, and a leading hey", () => {
+    assert.deepEqual(parseCommand("Waldo, switch to byte battle"), { kind: "switch", name: "byte battle" });
+    assert.deepEqual(parseCommand("Hey Waldo, list sessions"), { kind: "list" });
+    assert.deepEqual(parseCommand("wall do where am I"), { kind: "where" });
+    assert.deepEqual(parseCommand("Waldo's stop"), { kind: "stop" });
+    assert.deepEqual(parseCommand("Waldo"), { kind: "help" });
+    assert.equal(parseCommand("where's waldo in this code"), null);
+    assert.equal(parseCommand("hey there"), null);
+  });
 });

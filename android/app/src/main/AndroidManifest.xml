@@ -17,7 +17,7 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
-        <!-- "Bridge, open Claude" hands off to the Claude app. -->
+        <!-- "Waldo, open Claude" hands off to the Claude app. -->
         <package android:name="com.anthropic.claude" />
     </queries>
 

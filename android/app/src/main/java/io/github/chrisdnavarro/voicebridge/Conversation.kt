@@ -35,7 +35,7 @@ fun spokenFailure(kind: FailureKind): String = when (kind) {
     FailureKind.NOT_ALLOWED -> "The bridge address isn't a Tailscale address. Check settings."
     FailureKind.TOKEN_REJECTED -> "The bridge rejected the token. Check it in settings."
     FailureKind.UNREACHABLE -> "I can't reach the bridge. Check that Tailscale is on, on both devices."
-    FailureKind.BUSY -> "Claude is still working on your last question. Say Bridge, stop to cancel it."
+    FailureKind.BUSY -> "Claude is still working on your last question. Say Waldo, stop to cancel it."
     FailureKind.TIMED_OUT -> "Claude didn't answer in time."
     FailureKind.BRIDGE_ERROR -> "Something went wrong on the bridge."
 }
@@ -58,6 +58,7 @@ class Conversation private constructor(private val app: Application) {
     private val client = BridgeClient()
     private val scope = MainScope()
     private val mic = EarbudMic(app) { settings.earbudMic }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val history = TurnStore(java.io.File(app.filesDir, "turns.json"))
     private var current by mutableStateOf(UiState(target = settings.lastTarget, turns = history.load()))
@@ -86,6 +87,12 @@ class Conversation private constructor(private val app: Application) {
     private var answerRetries = 0
     /** Bumped whenever listening starts or stops, so a late "mic ready" is ignored. */
     private var listenGeneration = 0
+    /**
+     * Hands-free session: once called, keep listening for the next question
+     * after each reply, until Chris says goodbye or stays quiet for a while.
+     */
+    private var session = false
+    private var lastHeardAt = 0L
 
     // The callbacks run later on the main thread, after construction, so they
     // go through member functions (a property can't reference itself here).
@@ -128,10 +135,15 @@ class Conversation private constructor(private val app: Application) {
             listen(Listen.APPROVAL_ANSWER)
             return
         }
+        if (!waiting && session) {
+            // Ready for the next question, no tap needed.
+            listen(Listen.QUESTION)
+            return
+        }
         state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE)
     }
 
-    private fun onListenError(message: String) {
+    private fun onListenError(message: String, silence: Boolean) {
         if (state.phase != Phase.LISTENING) return
         if (heardFor == Listen.APPROVAL_ANSWER && answerRetries < 1) {
             answerRetries++
@@ -139,8 +151,34 @@ class Conversation private constructor(private val app: Application) {
             say("Say approve or deny.")
             return
         }
+        if (heardFor == Listen.QUESTION && session && silence) {
+            keepListeningOrRest()
+            return
+        }
+        session = false
         state = state.copy(partial = "", notice = message)
         say(message)
+    }
+
+    /** Nothing was said: listen again, unless it has been quiet long enough to stop. */
+    private fun keepListeningOrRest() {
+        if (Session.quietTooLong(lastHeardAt, System.currentTimeMillis())) {
+            endSession("Going quiet.")
+            return
+        }
+        // The recognizer needs a moment before it can start again.
+        val generation = ++listenGeneration
+        state = state.copy(partial = "")
+        main.postDelayed({
+            if (generation == listenGeneration && state.phase == Phase.LISTENING) beginListening()
+        }, RESTART_DELAY_MS)
+    }
+
+    /** End the hands-free session; [goodbye] is spoken, then the app rests. */
+    private fun endSession(goodbye: String?) {
+        session = false
+        if (state.phase == Phase.LISTENING) cancelListening()
+        if (goodbye != null) say(goodbye) else state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, partial = "")
     }
 
     private fun onSpeakerReady() {
@@ -155,8 +193,9 @@ class Conversation private constructor(private val app: Application) {
     fun onTalkTapped() {
         when (state.phase) {
             Phase.IDLE -> startListening()
-            Phase.LISTENING -> listener.stop()
-            // While Claude works: listen anyway, for "Bridge, stop" or an approval answer.
+            // A tap before anything is heard ends the hands-free session; otherwise it means "done talking".
+            Phase.LISTENING -> if (session && state.partial.isEmpty()) endSession(null) else listener.stop()
+            // While Claude works: listen anyway, for "Waldo, stop" or an approval answer.
             Phase.THINKING -> listen(Listen.WHILE_WAITING)
             Phase.SPEAKING -> {
                 speaker.stop()
@@ -164,6 +203,8 @@ class Conversation private constructor(private val app: Application) {
                     // Tapped while an approval request was being read: answer right away.
                     listenAfterSpeech = false
                     listen(Listen.APPROVAL_ANSWER)
+                } else if (!waiting && session) {
+                    listen(Listen.QUESTION)
                 } else {
                     state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, notice = null)
                 }
@@ -186,6 +227,8 @@ class Conversation private constructor(private val app: Application) {
 
     private fun startListening() {
         heardFor = Listen.QUESTION
+        session = settings.keepListening
+        lastHeardAt = System.currentTimeMillis()
         if (!settings.isConfigured) {
             state = state.copy(notice = "Set up the bridge in Settings first.")
             say("Set up the bridge in Voice Bridge settings first.")
@@ -221,10 +264,15 @@ class Conversation private constructor(private val app: Application) {
         }
         val question = text.trim()
         if (question.isEmpty()) {
+            if (session) {
+                keepListeningOrRest()
+                return
+            }
             state = state.copy(partial = "")
             say("I didn't catch that.")
             return
         }
+        lastHeardAt = System.currentTimeMillis()
         PhoneCommands.parse(question)?.let {
             runPhoneCommand(it, question)
             return
@@ -256,6 +304,7 @@ class Conversation private constructor(private val app: Application) {
                     if (!visible) Notices.reply(app, result.target ?: "Claude", result.text)
                 }
                 is AskResult.Failed -> {
+                    session = false
                     val spoken = spokenFailure(result.kind)
                     update(turn.id) { it.copy(error = "$spoken (${result.detail})") }
                     say(spoken)
@@ -274,7 +323,12 @@ class Conversation private constructor(private val app: Application) {
     /** A command the phone handles itself; nothing goes to the bridge. */
     private fun runPhoneCommand(command: PhoneCommand, said: String) {
         when (command) {
+            PhoneCommand.END_SESSION -> {
+                state = state.copy(partial = "", turns = state.turns + Turn(UUID.randomUUID().toString(), said, answer = "Okay."))
+                endSession("Okay.")
+            }
             PhoneCommand.OPEN_CLAUDE_APP -> {
+                session = false
                 val turn = Turn(id = UUID.randomUUID().toString(), question = said, answer = "Opening the Claude app.")
                 state = state.copy(phase = Phase.IDLE, partial = "", turns = state.turns + turn)
                 val open = openClaudeApp
@@ -300,13 +354,20 @@ class Conversation private constructor(private val app: Application) {
         say(approval.text)
     }
 
-    /** Speech heard while Claude works: an approval answer, or "Bridge, stop". Sent as its own ask. */
+    /** Speech heard while Claude works: an approval answer, or "Waldo, stop". Sent as its own ask. */
     private fun onHeardWhileWaiting(said: String) {
         if (said.isEmpty()) {
             state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, partial = "")
             return
         }
+        if (PhoneCommands.parse(said) == PhoneCommand.END_SESSION && heardFor == Listen.WHILE_WAITING) {
+            // Claude keeps working; its reply is still spoken, but no listening afterwards.
+            session = false
+            state = state.copy(phase = Phase.THINKING, partial = "", turns = state.turns + Turn(UUID.randomUUID().toString(), said, answer = "Okay. I'll still read Claude's reply."))
+            return
+        }
         if (PhoneCommands.parse(said) == PhoneCommand.OPEN_CLAUDE_APP && !listenAfterSpeech && heardFor == Listen.WHILE_WAITING) {
+            session = false
             // Claude keeps working; its reply and any approval are still spoken.
             val turn = Turn(id = UUID.randomUUID().toString(), question = said, answer = "Opening the Claude app. Claude keeps working here.")
             state = state.copy(phase = if (waiting) Phase.THINKING else Phase.IDLE, partial = "", turns = state.turns + turn)
@@ -326,7 +387,7 @@ class Conversation private constructor(private val app: Application) {
                     if (waiting) say(r.text)
                 }
                 is AskResult.Failed -> {
-                    val spoken = if (r.kind == FailureKind.BUSY) "Claude is still working. Say Bridge, stop to cancel." else spokenFailure(r.kind)
+                    val spoken = if (r.kind == FailureKind.BUSY) "Claude is still working. Say Waldo, stop to cancel." else spokenFailure(r.kind)
                     update(turn.id) { it.copy(error = spoken) }
                     if (waiting) say(spoken)
                 }
@@ -384,6 +445,11 @@ class Conversation private constructor(private val app: Application) {
         speaker.setRate(rate)
     }
 
+    fun chooseKeepListening(on: Boolean) {
+        settings.keepListening = on
+        if (!on) session = false
+    }
+
     fun chooseEarbudMic(on: Boolean) {
         settings.earbudMic = on
     }
@@ -404,6 +470,8 @@ class Conversation private constructor(private val app: Application) {
     }
 
     companion object {
+        private const val RESTART_DELAY_MS = 250L
+
         @Volatile private var instance: Conversation? = null
 
         fun get(app: Application): Conversation =

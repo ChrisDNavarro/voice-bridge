@@ -19,7 +19,7 @@ Earbuds ──Bluetooth──> Android app (speech to text, text to speech)
 ## Highlights
 
 - **Resumes real Claude Code sessions by ID.** Proven first in a throwaway spike ([`spikes/m0/`](spikes/m0/)) before the server was built.
-- **Voice commands for switching.** "Bridge, ..." commands list, switch, rename and start sessions, and move between a session and general chat.
+- **Voice commands for switching.** "Waldo, ..." commands list, switch, rename and start sessions, and move between a session and general chat.
 - **Private network only.** Binds to the PC's Tailscale address and refuses to start on `0.0.0.0` or `::`. The shared token is checked in constant time during the WebSocket handshake, so an unauthenticated client never gets a socket.
 - **Locked down from the voice path.** Every edit and command is read aloud and runs only after a spoken "approve". `git push` and deploy commands are refused without asking, in Bash and PowerShell. API keys are stripped from the child environment so usage stays on the subscription plan.
 - **Runs unattended.** Starts at boot as a Task Scheduler task with no stored password, retries the bind until Tailscale is up, drops dead connections with heartbeats, and keeps the token out of logs.

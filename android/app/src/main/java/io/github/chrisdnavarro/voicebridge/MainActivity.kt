@@ -17,7 +17,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -72,7 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -174,7 +173,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * "Bridge, open Claude": hand off to the Claude app's assistant (voice)
+     * "Waldo, open Claude": hand off to the Claude app's assistant (voice)
      * screen, or just open the app. It doesn't show over the lock screen, so
      * unlock first. Returns something to say, or null.
      */
@@ -315,7 +314,7 @@ fun TalkScreen(vm: Conversation, onOpenSettings: () -> Unit) {
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 2,
             )
-            EnsoButton(state.phase, onTap)
+            TalkButton(state.phase, onTap)
             state.notice?.let {
                 Text(
                     it,
@@ -359,12 +358,12 @@ private fun TurnView(turn: Turn) {
     }
 }
 
-/** The talk button: the ensō. Breathes while listening, turns while waiting, reddens while speaking. */
+/** The talk button: Waldo's mark. Breathes while listening, pulses while Claude works, reddens while speaking. */
 @Composable
-private fun EnsoButton(phase: Phase, onTap: () -> Unit) {
-    val motion = rememberInfiniteTransition(label = "enso")
-    val turn by motion.animateFloat(0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "turn")
-    val breath by motion.animateFloat(0.94f, 1.04f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "breath")
+private fun TalkButton(phase: Phase, onTap: () -> Unit) {
+    val motion = rememberInfiniteTransition(label = "talk")
+    val pulse by motion.animateFloat(0.3f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
+    val breath by motion.animateFloat(0.94f, 1.06f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "breath")
     val tint = when (phase) {
         Phase.SPEAKING -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onBackground
@@ -379,18 +378,19 @@ private fun EnsoButton(phase: Phase, onTap: () -> Unit) {
         Modifier
             .size(200.dp)
             .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onTap)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_enso),
+            painter = painterResource(R.drawable.ic_waldo),
             contentDescription = null,
             colorFilter = ColorFilter.tint(tint),
             modifier = Modifier
-                .size(200.dp)
+                .size(180.dp)
                 .scale(if (phase == Phase.LISTENING) breath else 1f)
-                .rotate(if (phase == Phase.THINKING) turn else 0f),
+                .alpha(if (phase == Phase.THINKING) pulse else 1f),
         )
     }
 }
@@ -401,6 +401,7 @@ private fun EnsoButton(phase: Phase, onTap: () -> Unit) {
 private fun HandsFreeSettings(vm: Conversation) {
     val context = LocalView.current.context
     var earbudMic by remember { mutableStateOf(vm.settings.earbudMic) }
+    var keepListening by remember { mutableStateOf(vm.settings.keepListening) }
     // Re-read when the screen comes back from the system's assistant settings.
     var assistant by remember { mutableStateOf(isDefaultAssistant(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -421,6 +422,12 @@ private fun HandsFreeSettings(vm: Conversation) {
     OutlinedButton(onClick = { openAssistantSettings(context) }) {
         Text(if (assistant) "Assistant settings" else "Choose digital assistant")
     }
+    SwitchRow(
+        title = "Keep listening after replies",
+        detail = "No tap between questions. Say \"goodbye\" or \"Waldo, stop listening\" to end, or stay quiet for 2 minutes.",
+        checked = keepListening,
+        onChange = { keepListening = it; vm.chooseKeepListening(it) },
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Use the earbud microphone")
@@ -431,6 +438,17 @@ private fun HandsFreeSettings(vm: Conversation) {
             )
         }
         Switch(checked = earbudMic, onCheckedChange = { earbudMic = it; vm.chooseEarbudMic(it) })
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

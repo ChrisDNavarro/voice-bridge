@@ -66,6 +66,9 @@ class PhoneCommandTest {
             "Bridge open cloud",
             "Hey bridge, launch Claude please",
             "Bridge, switch to the Claude app",
+            "Waldo, open Claude",
+            "Hey Waldo open the Claude app",
+            "wall doe, open cloud",
         )) {
             assertEquals(said, PhoneCommand.OPEN_CLAUDE_APP, PhoneCommands.parse(said))
         }
@@ -109,5 +112,38 @@ class TurnStoreTest {
         val back = TurnStore.decode(TurnStore.encode(many))
         assertEquals(TurnStore.MAX_TURNS, back.size)
         assertEquals("150", back.last().id)
+    }
+}
+
+class SessionTest {
+    @Test
+    fun endPhrasesEndTheSession() {
+        for (said in listOf(
+            "goodbye", "Bye.", "bye bye", "Bridge, stop listening", "bridge stop listening",
+            "That's all", "thanks, that's all", "OK I'm done", "we're done for now", "Bridge, go to sleep",
+            "thank you, goodbye",
+        )) {
+            assertEquals(said, PhoneCommand.END_SESSION, PhoneCommands.parse(said))
+        }
+    }
+
+    @Test
+    fun sentencesThatMerelyContainThemGoToClaude() {
+        for (said in listOf(
+            "That's all the tests passing?",
+            "Say goodbye to the old parser",
+            "Bridge, stop",
+            "Waldo, stop",
+            "Where's Waldo, open Claude",
+            "I'm done with the refactor, what's next",
+        )) {
+            assertNull(said, PhoneCommands.parse(said))
+        }
+    }
+
+    @Test
+    fun quietLimit() {
+        assertFalse(Session.quietTooLong(lastHeardAt = 0, now = Session.QUIET_LIMIT_MS - 1))
+        assertTrue(Session.quietTooLong(lastHeardAt = 0, now = Session.QUIET_LIMIT_MS))
     }
 }

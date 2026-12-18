@@ -94,20 +94,20 @@ The client takes the token from `VOICE_BRIDGE_TOKEN`, or else from the local con
 
 ## Voice commands (M3)
 
-A message whose first word is "Bridge" is a command. Punctuation and capitals don't matter, and "Bridget" or "Bridges" also count. Everything else is a question for the active target. Command answers come back as ordinary `reply` frames with `sessionId: ""`.
+A message whose first word is "Waldo" is a command. The original "Bridge" still works. Punctuation, capitals and a leading "hey" don't matter, and common mishearings ("wall do", "Bridget") also count. Everything else is a question for the active target. Command answers come back as ordinary `reply` frames with `sessionId: ""`.
 
 | Say | What happens |
 | --- | --- |
-| Bridge, switch to *byte battle* | Goes to the project's most recent session and says which. If several were active in the last 12 hours, it asks "physics, menus, or save bug?" Answer with a label or a position ("the second one"), or "never mind". |
-| Bridge, switch to *byte battle physics* | Project plus label, in one go. A label alone works within the current project. |
-| Bridge, list sessions | Up to 5 projects, newest first, plus chat. |
-| Bridge, where am I? | The active target. |
-| Bridge, what happened here? | A short spoken recap of the active session's latest messages. |
-| Bridge, name this session *physics* | Renames the session (`renameSession()`). The name shows in `claude --resume` too. |
-| Bridge, new session in *byte battle* | The next question starts a new session in that folder, titled "voice <key words>". |
-| Bridge, back to chat / new chat | Resume the last general chat, or start a fresh one. |
-| Bridge, repeat | Says the last reply again. |
-| Bridge, stop | Aborts the running Claude call. This works even while the bridge is busy. |
+| Waldo, switch to *byte battle* | Goes to the project's most recent session and says which. If several were active in the last 12 hours, it asks "physics, menus, or save bug?" Answer with a label or a position ("the second one"), or "never mind". |
+| Waldo, switch to *byte battle physics* | Project plus label, in one go. A label alone works within the current project. |
+| Waldo, list sessions | Up to 5 projects, newest first, plus chat. |
+| Waldo, where am I? | The active target. |
+| Waldo, what happened here? | A short spoken recap of the active session's latest messages. |
+| Waldo, name this session *physics* | Renames the session (`renameSession()`). The name shows in `claude --resume` too. |
+| Waldo, new session in *byte battle* | The next question starts a new session in that folder, titled "voice <key words>". |
+| Waldo, back to chat / new chat | Resume the last general chat, or start a fresh one. |
+| Waldo, repeat | Says the last reply again. |
+| Waldo, stop | Aborts the running Claude call. This works even while the bridge is busy. |
 
 Matching ignores case and punctuation and allows small mishearings. Below a fixed similarity it never guesses: it says it couldn't find the name, or asks.
 
@@ -131,7 +131,7 @@ The question is one sentence, such as "Claude wants to edit physics.ts, changing
 - **"approve"** (or yes, go ahead): it runs.
 - **"deny"** (or no, skip): Claude is told you said no, and not to retry.
 - **"approve all"**: the rest of this request runs without asking. The next request asks again.
-- **"Bridge, stop"**: denies, and stops the whole request.
+- **"Waldo, stop"**: denies, and stops the whole request.
 - Anything else gets "Say approve or deny" back.
 - **No answer in 60 seconds counts as deny.**
 
@@ -165,7 +165,7 @@ Limits: `id` 1 to 128 characters, `text` 1 to 20,000 characters. Malformed frame
 
 ### One request at a time: busy, no queue
 
-Only one `ask` runs at a time. An `ask` that arrives while another is still running, from any connection, is **rejected right away** with `{ "type": "error", "id": "<its id>", "message": "Busy: ..." }`. Nothing is queued. Resend after the reply arrives. There are two exceptions. "Bridge, stop" aborts the running call. While an approval is waiting, any other text is taken as the answer, and the reply confirms it ("Approved.", "Denied."). Older clients ignore `approval` frames, so their requests are denied after 60 seconds.
+Only one `ask` runs at a time. An `ask` that arrives while another is still running, from any connection, is **rejected right away** with `{ "type": "error", "id": "<its id>", "message": "Busy: ..." }`. Nothing is queued. Resend after the reply arrives. There are two exceptions. "Waldo, stop" aborts the running call. While an approval is waiting, any other text is taken as the answer, and the reply confirms it ("Approved.", "Denied."). Older clients ignore `approval` frames, so their requests are denied after 60 seconds.
 
 The server pings every 30 s and drops connections that stop answering.
 
@@ -217,7 +217,7 @@ Re-run `npm run build` after code changes, then restart the task: `Stop-Schedule
 ```
 src/server.ts     WebSocket server: auth on upgrade, busy check, heartbeat, bind retry
 src/router.ts     active target, "Bridge" commands, pending questions, live-session policy
-src/commands.ts   "Bridge, ..." command parser
+src/commands.ts   "Waldo, ..." command parser
 src/names.ts      spoken names, labels, fuzzy matching, ordinals
 src/registry.ts   every session from listSessions(), grouped by project, minus denyDirs
 src/live.ts       is a session open in a Claude Code process at the PC?

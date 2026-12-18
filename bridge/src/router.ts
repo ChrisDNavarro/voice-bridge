@@ -254,7 +254,7 @@ export class Router {
     }
 
     const found = await this.findProject(name, reg);
-    if (!found) return this.say(`I couldn't find ${name}. Say Bridge, list sessions to hear what's there.`);
+    if (!found) return this.say(`I couldn't find ${name}. Say Waldo, list sessions to hear what's there.`);
     if ("ambiguous" in found) {
       const options = found.ambiguous.slice(0, 3).map((p) => ({ display: p.name, entry: p.sessions[0]! }));
       return this.ask_which(options, `Did you mean ${spokenList(options.map((o) => o.display))}?`);

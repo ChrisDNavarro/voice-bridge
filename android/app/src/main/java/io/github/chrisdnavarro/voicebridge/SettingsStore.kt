@@ -45,6 +45,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_EARBUD_MIC, true)
         set(v) = prefs.edit().putBoolean(KEY_EARBUD_MIC, v).apply()
 
+    /** After a reply, listen for the next question without a tap (M5). */
+    var keepListening: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_LISTENING, true)
+        set(v) = prefs.edit().putBoolean(KEY_KEEP_LISTENING, v).apply()
+
     fun hasToken(): Boolean = prefs.contains(KEY_TOKEN)
 
     /** The decrypted token, or null if none is saved or it can't be decrypted. */
@@ -65,6 +70,7 @@ class SettingsStore(context: Context) {
         const val KEY_RATE = "speech_rate"
         const val KEY_TARGET = "last_target"
         const val KEY_EARBUD_MIC = "earbud_mic"
+        const val KEY_KEEP_LISTENING = "keep_listening"
     }
 }
 

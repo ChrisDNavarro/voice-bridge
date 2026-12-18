@@ -15,7 +15,8 @@ class Listener(
     context: Context,
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
-    private val onError: (String) -> Unit,
+    /** The message to show, and whether it was only silence (nothing said). */
+    private val onError: (String, Boolean) -> Unit,
 ) {
     private val recognizer: SpeechRecognizer? =
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
@@ -33,7 +34,8 @@ class Listener(
             }
 
             override fun onError(error: Int) {
-                onError(describe(error))
+                val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                onError(describe(error), silence)
             }
 
             override fun onReadyForSpeech(params: Bundle?) = Unit

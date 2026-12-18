@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Waldo mark: five sound bars whose tops trace a W. Tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M24,38A4,4 0,0 1 32,38L32,70A4,4 0,0 1 24,70Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M37,58A4,4 0,0 1 45,58L45,70A4,4 0,0 1 37,70Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M50,46A4,4 0,0 1 58,46L58,70A4,4 0,0 1 50,70Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M63,58A4,4 0,0 1 71,58L71,70A4,4 0,0 1 63,70Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M76,38A4,4 0,0 1 84,38L84,70A4,4 0,0 1 76,70Z" />
+</vector>

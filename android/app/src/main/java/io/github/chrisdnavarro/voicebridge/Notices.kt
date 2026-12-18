@@ -39,7 +39,7 @@ object Notices {
 
     fun working(context: Context, status: String) =
         NotificationCompat.Builder(context, WORKING_CHANNEL)
-            .setSmallIcon(R.drawable.ic_enso)
+            .setSmallIcon(R.drawable.ic_waldo)
             .setContentTitle("Voice Bridge")
             .setContentText(status)
             .setOngoing(true)
@@ -55,7 +55,7 @@ object Notices {
         createChannels(context)
         val body = preview(text)
         val notification = NotificationCompat.Builder(context, REPLY_CHANNEL)
-            .setSmallIcon(R.drawable.ic_enso)
+            .setSmallIcon(R.drawable.ic_waldo)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

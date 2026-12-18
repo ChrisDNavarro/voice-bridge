@@ -37,7 +37,7 @@ Android phone (Pixel 9)
    │  WebSocket over Tailscale
 Windows PC
    ├─ Bridge server (TypeScript): Tailscale address only, tracks the active session
-   ├─ Command router: handles "Bridge, …" commands, forwards everything else
+   ├─ Command router: handles "Waldo, …" commands, forwards everything else
    ├─ Chat adapter: general chat history, Agent SDK
    └─ Code adapter: resumes Claude Code sessions by ID, spoken approvals
    │
@@ -65,18 +65,18 @@ How the Code adapter works:
 
 ## Voice commands
 
-Control phrases start with "Bridge", so a command is never confused with a message for Claude.
+Control phrases start with "Waldo", so a command is never confused with a message for Claude. (Renamed from "Bridge" on Dec 17, 2026, because "Waldo" is easier for speech recognition to catch. "Bridge" still works.)
 
 | You say | What happens | You hear |
 | --- | --- | --- |
-| "Bridge, switch to byte battle" | Active session becomes "byte battle" | "Now in byte battle." |
-| "Bridge, new chat" | Starts a fresh general chat | "New chat started." |
-| "Bridge, back to chat" | Returns to the last general chat | "Back in chat." |
-| "Bridge, where am I?" | Reports the active session | "You're in byte battle." |
-| "Bridge, list sessions" | Reads out the nicknames | "You have byte battle, cube website, and chat." |
+| "Waldo, switch to byte battle" | Active session becomes "byte battle" | "Now in byte battle." |
+| "Waldo, new chat" | Starts a fresh general chat | "New chat started." |
+| "Waldo, back to chat" | Returns to the last general chat | "Back in chat." |
+| "Waldo, where am I?" | Reports the active session | "You're in byte battle." |
+| "Waldo, list sessions" | Reads out the nicknames | "You have byte battle, cube website, and chat." |
 | "Approve" / "Deny" | Answers a pending permission request | "Approved." / "Denied." |
-| "Bridge, stop" | Cancels the current reply and any work in progress | A short tone |
-| "Bridge, repeat" | Reads the last reply again | The last reply |
+| "Waldo, stop" | Cancels the current reply and any work in progress | A short tone |
+| "Waldo, repeat" | Reads the last reply again | The last reply |
 | Anything else | Sent to the active session | Claude's reply |
 
 - Replies start with a spoken summary of 2 sentences or fewer; the full text is saved in the app.
@@ -90,7 +90,7 @@ Sessions get their titles from the first message, so the titles are long and har
 
 - **Project names come from folder names**, automatically: `byte-battle` becomes "byte battle". They are stable and need no setup.
 - **Session labels** are a few key words taken from the session's title (for example "physics" or "the save bug"). The label is only needed when a project has more than one recent session.
-- **Clean labels are optional.** Chris can give a session a clean label with `/rename physics` in the terminal or by voice ("Bridge, name this session physics", which uses the SDK's `renameSession()`). The name shows in the terminal's session list too.
+- **Clean labels are optional.** Chris can give a session a clean label with `/rename physics` in the terminal or by voice ("Waldo, name this session physics", which uses the SDK's `renameSession()`). The name shows in the terminal's session list too.
 - **A spoken name is the project plus the label**, said in one go or in two steps: "byte battle physics".
 - **Rules for any name a person picks:**
   - Use one to three everyday words.
@@ -107,11 +107,11 @@ Sessions get their titles from the first message, so the titles are long and har
 
 | You say | What happens |
 | --- | --- |
-| "Bridge, switch to byte battle" | Goes to the project's **most recently active** session and says which: "Now in byte battle, the physics session." |
+| "Waldo, switch to byte battle" | Goes to the project's **most recently active** session and says which: "Now in byte battle, the physics session." |
 | (several are recent) | Asks instead of guessing: "Byte battle has three: physics, menus, and the save bug. Which one?" Answer with the label or its position ("the second one"). |
-| "Bridge, switch to byte battle physics" | Goes straight there. |
-| "Bridge, list sessions" | Reads the projects with recent activity, newest first, at most 5. |
-| "Bridge, where am I?" | Says the project and label. |
+| "Waldo, switch to byte battle physics" | Goes straight there. |
+| "Waldo, list sessions" | Reads the projects with recent activity, newest first, at most 5. |
+| "Waldo, where am I?" | Says the project and label. |
 
 - Matching ignores case and punctuation and allows small mishearings, but stops at a fixed distance. Below that distance it asks.
 - Each switch is confirmed out loud.
@@ -149,15 +149,15 @@ The goal: anything Claude is doing on the PC can be reached from the phone, and 
 ### What M3 adds
 
 1. **Reach any session from the phone.** The registry above covers every project, not just one session in config.
-2. **Catch up.** "Bridge, what happened here?" reads the session's latest messages (`getSessionMessages()`) and gives a short spoken recap.
+2. **Catch up.** "Waldo, what happened here?" reads the session's latest messages (`getSessionMessages()`) and gives a short spoken recap.
 3. **Name from either side.** A label set by voice shows in the terminal, and a `/rename` at the PC is heard on the phone.
-4. **Start by voice, finish at the desk.** "Bridge, new session in byte battle" starts a normal Claude Code session in that folder with a speakable title. At the PC it appears in `claude --resume` like any other session.
+4. **Start by voice, finish at the desk.** "Waldo, new session in byte battle" starts a normal Claude Code session in that folder with a speakable title. At the PC it appears in `claude --resume` like any other session.
 5. **Respect live sessions.** Use the live-session policy above, so the phone never corrupts a terminal session.
 
 ### Later
 
 - **Know when work finishes (built in M5).** A reply that lands while the app isn't on screen is also posted as a phone notification.
-- **General chat (built in M3).** The bridge's "Bridge, back to chat" path keeps its own chat history on the PC, under `%APPDATA%\voice-bridge\chat`. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
+- **General chat (built in M3).** The bridge's "Waldo, back to chat" path keeps its own chat history on the PC, under `%APPDATA%\voice-bridge\chat`. It can't be merged with Claude app chats, because those aren't reachable through the SDK. The Claude app remains the place for chats Chris wants on every device.
 
 ## Spoken approvals (M4 design, Dec 16, 2026)
 
@@ -183,10 +183,10 @@ A throwaway folder had a `.claude/settings.local.json` that allowed `Edit`, `Wri
 - **What he can say:**
   - "approve" or "deny".
   - "approve all": approves the rest of this one request. The next question asks again.
-  - "Bridge, stop": denies and stops.
+  - "Waldo, stop": denies and stops.
 - **Silence:** no answer in 60 seconds counts as deny. (The earlier plan said 30 seconds, but reading the request aloud and starting the recognizer take part of that time.)
 - **Protocol:** the bridge pushes an `approval` frame to connected clients. The answer is an ordinary `ask`, which the busy check sends to the approval. Old clients just time out, which is a deny.
-- **Phone:** speaks the request, then listens automatically. Tapping while Claude is working also listens, so "Bridge, stop" works mid-task.
+- **Phone:** speaks the request, then listens automatically. Tapping while Claude is working also listens, so "Waldo, stop" works mid-task.
 - **Unchanged:**
   - General chat and recaps stay read-only.
   - The live-session policy from M3 still applies before every turn.
@@ -213,7 +213,7 @@ M2–M4 need the phone in hand: unlock, open the app, tap. In M5, Chris starts a
 - **Earbud microphone.** Android records from Bluetooth earbuds only over the call link (SCO, or LE Audio). While listening, the earbuds are made the communication device. Afterwards they're released, so replies play over the normal high-quality link and music resumes while Claude works. It needs Android 12+, and a setting turns it off.
 - **Finished work.** A reply that arrives while the app isn't on screen is spoken and also posted as a notification.
 
-- **Claude app hand-off.** claude.ai chats can't be reached from the bridge, because there is no API for them. So "Bridge, open Claude" is handled on the phone: it opens the Claude app's assistant screen if it has one, otherwise the app. That conversation is saved in the Claude app as usual. The earbud gesture brings Voice Bridge back. Claude Code work started before the hand-off keeps going, and its reply and approvals are still spoken.
+- **Claude app hand-off.** claude.ai chats can't be reached from the bridge, because there is no API for them. So "Waldo, open Claude" is handled on the phone: it opens the Claude app's assistant screen if it has one, otherwise the app. That conversation is saved in the Claude app as usual. The earbud gesture brings Voice Bridge back. Claude Code work started before the hand-off keeps going, and its reply and approvals are still spoken.
   - **Tried on the phone (Dec 17):** the Claude app accepts `ASSIST` and `VOICE_ASSIST` from another app, but while it isn't the default assistant, both just open its main screen where it was last. Its headset voice entry (`VOICE_COMMAND`) is turned off in that case. So the hand-off opens the Claude app, and Chris taps its mic. No supported way exists to open its voice mode directly.
 - **Saved history.** The phone's conversation (last 100 turns) is saved in app storage, so switching apps, or Android closing Voice Bridge, doesn't lose it. The bridge already remembers the active session in `state.json`.
 
@@ -249,8 +249,8 @@ M2–M4 need the phone in hand: unlock, open the app, tap. In M5, Chris starts a
 1. **M0 — Prove the core (done).** A TypeScript script resumes a Claude Code session by ID and the second run remembers the first. See `spikes/m0/`.
 2. **M1 — Bridge, text only.** WebSocket server, one configured session, token auth, starts at boot. Done when a round trip works over Tailscale from a laptop.
 3. **M2 — Phone app, screen on.** Kotlin push-to-talk: speech to text, send to the bridge, read the reply aloud. Done when one spoken question gets a spoken answer.
-4. **M3 — Session switching.** Registry built from every project, "Bridge, …" commands, catch-up, general chat path. See "Session switching" and "Continuity between PC and phone" above. Done when "switch to byte battle", a question, then "back to chat" all work, and switching to a session open at the PC doesn't corrupt it.
-5. **M4 — Spoken approvals.** `canUseTool` reads edits and commands aloud and waits for approve or deny. The app also listens while it waits for a reply, so "Bridge, stop" works from the phone (the bridge already accepts stop while busy). Done when a denied edit leaves the file untouched.
+4. **M3 — Session switching.** Registry built from every project, "Waldo, …" commands, catch-up, general chat path. See "Session switching" and "Continuity between PC and phone" above. Done when "switch to byte battle", a question, then "back to chat" all work, and switching to a session open at the PC doesn't corrupt it.
+5. **M4 — Spoken approvals.** `canUseTool` reads edits and commands aloud and waits for approve or deny. The app also listens while it waits for a reply, so "Waldo, stop" works from the phone (the bridge already accepts stop while busy). Done when a denied edit leaves the file untouched.
 6. **M5 — Truly hands-free.** Default-assistant registration, earbud trigger, foreground service with the screen locked. Done when a full walk goes by without touching the phone.
 
 ## Later phase: full phone assistant

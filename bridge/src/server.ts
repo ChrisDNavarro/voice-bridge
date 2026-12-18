@@ -142,7 +142,7 @@ export function startServer(config: BridgeConfig, log: Logger): { close: () => P
           return;
         }
         log.request({ id, durationMs: 0, ok: false, error: "busy", text });
-        send(ws, errorFrame(id, "Busy: Claude is still working on the previous message. Say Bridge, stop to cancel it."));
+        send(ws, errorFrame(id, "Busy: Claude is still working on the previous message. Say Waldo, stop to cancel it."));
         return;
       }
 
